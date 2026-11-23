@@ -1,4 +1,23 @@
-# lp3-nx: function boundaries and jump tables of Lost Planet 3, each with its evidence (docs/lp3-notes.md). Empty until the
-# first code generation. Hand-written entries with their reasons are in config/renut_funcs.toml.
+# lp3-nx: function boundaries of Lost Planet 3 found by the analysis tools, each with its evidence (docs/lp3-notes.md).
+# Hand-written entries with their reasons are in config/renut_funcs.toml.
 
 [functions]
+# tools/built_ptr_scan.py (2026-11-23, after the second codegen): five code addresses the game builds with lis + addi that
+# no translated function started at. Each decodes as a complete function (ends in bctr / blr after a vcall or a tail
+# thunk), follows another function's end, and is stored next to siblings that ARE registered, so each is a callback that
+# would stop the game with "unregistered function" the first time it runs:
+#   0x82C04430  built at 0x82C04D1C (`addi r7,r7,17456`) and stored `stw r7,476(r3)` beside 0x82C04408 (`stw r9,472(r3)`)
+#               and 0x82C04468 (r6): a callback table in an object. Body: `lwz r3,12(r3) ... lwz r11,4(r3); mtctr; bctr`.
+#   0x83164A38  built at 0x83164A70 and 0x83164B0C and stored `stw r9,36(r3)` / `stw r10,40(r31)` beside 0x83164A10
+#               (registered, stored at 32(r3)): a vtable-like pair. Body: `lis r11,0x8378; lwz r3,30516(r11); lwz r11,0(r3);
+#               lwz r11,48(r11); mtctr; bctr` (a vcall thunk).
+#   0x83385180, 0x833851B0  built at 0x83387A34 / 0x83387A30 and stored to the stack at 80(r1) / 84(r1) in a table with
+#               0x83385160, 0x833851D8 and 0x83385200 (registered): a function table built per call. Both end in bctr (vcall
+#               thunks through the global at 0x837B9470).
+#   0x8344E508  built at 0x8344FDDC (`addi r9,r9,-6904`, an object's field set): body `lwz r11,0(r3); lwz r10,40(r11);
+#               mtctr r10; bctr` (a vcall thunk, slot 10), right after another thunk that ends in bctr.
+"0x82C04430" = { }
+"0x83164A38" = { }
+"0x83385180" = { }
+"0x833851B0" = { }
+"0x8344E508" = { }
