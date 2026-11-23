@@ -313,6 +313,9 @@ endif()
 option(BANJO_RENUT_RENDERER "Build Renut's native renderer in (banjo_renderer = renut)" ON)
 if(BANJO_RENUT_RENDERER)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/banjo_renut_gpu.cmake")
+else()
+    # lp3-nx: the PC bench with the emulated GPU: no-op stubs for what the frame limiter and profiler call in Renut.
+    target_sources(renut PRIVATE src/renut_engine/renut_off_stubs.cpp)
 endif()
 
 # The SDK compiles its own targets with these (sdk/CMakeLists.txt) but they did not reach the app's: without them GCC
