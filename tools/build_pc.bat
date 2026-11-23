@@ -3,7 +3,7 @@ rem Configure + build the Windows (PC) app against the port SDK (katamari-nx\sdk
 rem Usage: tools\build_pc.bat [extra cmake --build args]
 rem   BUILD_DIR (env) defaults to app\out\pc; REXSDK_DIR defaults to katamari-nx\sdk.
 rem   RENUT (env) = ON builds Renut's renderer in (BANJO_RENUT_RENDERER); default OFF until its hooks are at
-rem   Beautiful Katamari's addresses (docs/katamari-notes.md). HOOKS (env) = 1 turns those hooks on (KATAMARI_RENUT_HOOKS).
+rem   Beautiful Katamari's addresses (docs/katamari-notes.md; off in lp3-nx until remapped). HOOKS (env) = 1 turns them on (KATAMARI_RENUT_HOOKS).
 call "%~dp0pc_env.bat" || exit /b 1
 set "ROOT=%~dp0.."
 if "%BUILD_DIR%"=="" set "BUILD_DIR=%ROOT%\app\out\pc"

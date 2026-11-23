@@ -340,7 +340,7 @@ REXCVAR_DEFINE_BOOL(banjo_window_blocks, true, "Banjo/Switch",
                     "false: anywhere, on 4 KB pages, as in version 1.0.0");
 REXCVAR_DEFINE_BOOL(banjo_code_blocks, true, "Banjo/Switch",
                     "The NRO's code and read-only data on 2 MB blocks (ui/switch_code_blocks.cpp, which reads this key "
-                    "from katamari.toml itself, because it runs before the cvars). false: on 4 KB pages, as in version 1.0.0");
+                    "from lp3.toml itself, because it runs before the cvars). false: on 4 KB pages, as in version 1.0.0");
 
 bool RexWindowBlocksOn() { return REXCVAR_GET(banjo_window_blocks); }
 

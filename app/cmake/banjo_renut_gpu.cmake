@@ -150,9 +150,10 @@ if(REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_SWITCH_NVK)
 endif()
 target_link_libraries(renut PRIVATE banjo_renut_gpu)
 target_compile_definitions(renut PRIVATE BANJO_RENUT_RENDERER=1)
-# katamari-nx (2026-10-30): Renut's hooks at Beautiful Katamari's functions (tools/renut_hook_remap_katamari.py,
-# docs/katamari-notes.md) are registered in this build; OFF compiles them unregistered (banjo_renut_select.h).
-option(KATAMARI_RENUT_HOOKS "Register Renut's hooks at Beautiful Katamari's functions" ON)
+# lp3-nx: Renut's hooks are written at Beautiful Katamari's addresses (docs/katamari-notes.md). In Lost Planet 3 those
+# addresses are unrelated functions (a different XDK, 2.0.21250), so the hooks are OFF: the handlers compile and register
+# nothing (banjo_renut_select.h). Turn it ON only after the hooks have been remapped to this game's functions.
+option(KATAMARI_RENUT_HOOKS "Register Renut's hooks at the addresses of the game the hook table was written for" OFF)
 if(KATAMARI_RENUT_HOOKS)
     target_compile_definitions(banjo_renut_gpu PRIVATE KATAMARI_RENUT_HOOKS=1)
     target_compile_definitions(renut PRIVATE KATAMARI_RENUT_HOOKS=1)

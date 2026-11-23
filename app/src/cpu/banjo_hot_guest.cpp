@@ -194,70 +194,71 @@ REXCVAR_DEFINE_BOOL(banjo_hand_xaudio_mix, true, "Banjo/Enhancements",
                     "(one for the range); checked by the guard of the router's hook")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-// katamari-nx (2026-10-30): Beautiful Katamari's own hand-written natives (cpu/hot/banjo_hand_natives.h, the end).
+// katamari-nx (2026-10-30): Beautiful Katamari's own hand-written natives (cpu/hot/banjo_hand_natives.h, the end). lp3-nx:
+// kept as dead code (hand.txt is empty, so none is used); the guest addresses in the descriptions below were taken out.
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_copy, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's 4x4 matrix copy (sub_82759C98, the hottest guest function of "
+                    "Hand-written native of the game's 4x4 matrix copy (sub_xxxxxxxx, the hottest guest function of "
                     "the PC profile): the 64 bytes moved as they are instead of sixteen float loads and stores. "
                     "Declines a signalling NaN and a forward overlap; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_multiply, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's two 4x4 matrix multiplies (sub_827598C0 in place, sub_82759780 "
+                    "Hand-written native of the game's two 4x4 matrix multiplies (sub_xxxxxxxx in place, sub_xxxxxxxx "
                     "with three operands): the same sixteen dot products on registers, each row loaded and stored once "
                     "instead of the emulated unaligned vector loads and byte-by-byte stores; every register the "
                     "original writes is written. Checked by the guards of the hooks that contain them")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_translation, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's translation-matrix builder (sub_82759D20): the 16 words "
+                    "Hand-written native of the game's translation-matrix builder (sub_xxxxxxxx): the 16 words "
                     "written at once. Declines a signalling NaN and an overlap; checked by the guards of its hooks")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_identity, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's identity-matrix builder (sub_827595D0): the 16 words written "
+                    "Hand-written native of the game's identity-matrix builder (sub_xxxxxxxx): the 16 words written "
                     "at once; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_compare, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's matrix comparison within a tolerance (sub_82759A00): the same "
+                    "Hand-written native of the game's matrix comparison within a tolerance (sub_xxxxxxxx): the same "
                     "single-precision differences and compares in registers, the stack temporary written once; "
                     "checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_copy_words, true, "Katamari/Enhancements",
-                    "Hand-written native of the C runtime's word copy (sub_827E73A8): overlapping 16/8/4/2-byte moves "
+                    "Hand-written native of the C runtime's word copy (sub_xxxxxxxx): overlapping 16/8/4/2-byte moves "
                     "instead of byte and word loops; declines a forward overlap; checked by the guards of its hooks")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_string_hash, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's string hash (sub_8266AF60, Jenkins' one-at-a-time): the bytes "
+                    "Hand-written native of the game's string hash (sub_xxxxxxxx, Jenkins' one-at-a-time): the bytes "
                     "walked through a host pointer with the same 64-bit adds and 32-bit shifts; checked by the guards "
                     "of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_vec4_update, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's 4-float parameter set with change detection (sub_8271FAD0): "
+                    "Hand-written native of the game's 4-float parameter set with change detection (sub_xxxxxxxx): "
                     "the four compares and the writes in registers; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(katamari_hand_matrix_product, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's 4x4 matrix product r3 = r4 x r5 (sub_827596B0): the original's sixteen dot products on locals, one write of the result; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's 4x4 matrix product r3 = r4 x r5 (sub_xxxxxxxx): the original's sixteen dot products on locals, one write of the result; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_vector_set, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's four-vector and scale set (sub_8270FE40): sixteen words, the scale and the flag in three writes; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's four-vector and scale set (sub_xxxxxxxx): sixteen words, the scale and the flag in three writes; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_sphere_box, true, "Katamari/Enhancements",
-                    "Hand-written native of the job threads' sphere test against a box (sub_82316A78): no flush-mode switch in the middle (scalar steps mode-free, vector steps checked for denormals), one write of the stack temporary; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the job threads' sphere test against a box (sub_xxxxxxxx): no flush-mode switch in the middle (scalar steps mode-free, vector steps checked for denormals), one write of the stack temporary; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_rotate_vectors, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's 3x3 rotation of N vectors (sub_8275A828): the matrix read once instead of for every vector; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's 3x3 rotation of N vectors (sub_xxxxxxxx): the matrix read once instead of for every vector; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_transform_points, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's 4x4 point transform with the divide by w (sub_8275AA88): the separate-output path, one formula per point; the in-place path stays generated; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's 4x4 point transform with the divide by w (sub_xxxxxxxx): the separate-output path, one formula per point; the in-place path stays generated; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_integrate, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's integration step of N bodies (sub_8276E3D8): the array's address read once instead of after every store; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's integration step of N bodies (sub_xxxxxxxx): the array's address read once instead of after every store; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_sine, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's sine (sub_824E97F0): the range reduction and the polynomial without the context and stack traffic, the stack temporaries written once; checked by the guards of the hooks that contain it")
+                    "Hand-written native of the game's sine (sub_xxxxxxxx): the range reduction and the polynomial without the context and stack traffic, the stack temporaries written once; checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-// katamari-nx (2026-11-01, rc10, the user: "optimise these two sub_82277E70 and sub_822683D0 by hand").
+// katamari-nx (2026-11-01, rc10, the user: "optimise these two sub_xxxxxxxx and sub_xxxxxxxx by hand").
 REXCVAR_DEFINE_BOOL(katamari_hand_transform_chain, true, "Katamari/Enhancements",
-                    "Hand-written native of the objects' world transform (sub_82277E70): after its two real calls, "
+                    "Hand-written native of the objects' world transform (sub_xxxxxxxx): after its two real calls, "
                     "the matrix chain (copies, products, rotations, two translate calls) in registers instead of "
                     "through guest memory, every byte and register the original leaves; no guard can repeat it, so it "
                     "checks itself against the matrix natives in the original order (see the _verify key)")
@@ -265,16 +266,16 @@ REXCVAR_DEFINE_BOOL(katamari_hand_transform_chain, true, "Katamari/Enhancements"
 REXCVAR_DEFINE_BOOL(katamari_hand_transform_chain_verify, false, "Katamari/Enhancements",
                     "Check every call of katamari_hand_transform_chain against the matrix natives in the original's "
                     "order (slow). Off: the first 2000 calls of the run, then one in 256. A difference logs "
-                    "\"[hot] DIFFERENCE sub_82277E70\" and switches the register path off")
+                    "\"[hot] DIFFERENCE sub_xxxxxxxx\" and switches the register path off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_box_test, true, "Katamari/Enhancements",
-                    "Hand-written native of the visibility manager's box test (sub_82265C08, the hot loop of "
-                    "sub_822683D0): the eight corners without the store / 4-byte store / reload of each through the "
+                    "Hand-written native of the visibility manager's box test (sub_xxxxxxxx, the hot loop of "
+                    "sub_xxxxxxxx): the eight corners without the store / 4-byte store / reload of each through the "
                     "stack, the loop's invariant merges once, and the next object of the walk prefetched; checked by "
                     "the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(katamari_hand_translate_multiply, true, "Katamari/Enhancements",
-                    "Hand-written native of the game's translate-then-multiply (sub_8223A970): the matrix copy, the "
+                    "Hand-written native of the game's translate-then-multiply (sub_xxxxxxxx): the matrix copy, the "
                     "translation matrix and the product in registers, the frame's bytes as the original leaves them; "
                     "checked by the guards of the hooks that contain it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
