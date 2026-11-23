@@ -41,7 +41,34 @@ fp_moves_modeless = true
 non_volatile_as_local = true
 non_volatile_as_local_keep = ["v64-v127"]
 elide_lr_stores = true
-non_argument_as_local = false
+non_argument_as_local = true
+# tools/non_argument_audit.py app/generated --noreturn=832EFB50 on code generated WITHOUT the option (2026-11-23), then
+# tools/diet_keep_list.py: the functions that read a register a caller sets or return one the caller reads.
+# 88 ENTRY and 39 RET functions (tools/diet_keep_list.py, from tools/non_argument_audit.py).
+non_argument_as_local_keep = [
+    0x82C1D160, 0x82C1EB40, 0x82C2FB20, 0x830329C0, 0x830329E4, 0x83032A08, 0x83032A2C, 0x8305B6D4,
+    0x83083860, 0x83083D48, 0x83085510, 0x83085960, 0x83085CD0, 0x830860D8, 0x83243020, 0x83250AF8,
+    0x83253D68, 0x832541F0, 0x8325CD38, 0x83267388, 0x83269920, 0x8327CA88, 0x8327D310, 0x83280BC8,
+    0x83283D20, 0x8328AD70, 0x8328BD50, 0x832947F8, 0x832A7E90, 0x832C57A0, 0x832C84A0, 0x832C85B0,
+    0x832CCC80, 0x832CD610, 0x832E9234, 0x832EC174, 0x832EC194, 0x832EC564, 0x832EC584, 0x832EC874,
+    0x832EC894, 0x832ECC28, 0x832ECC54, 0x832ECD5C, 0x832ECD7C, 0x832ECF24, 0x832ECF44, 0x832ED22C,
+    0x832ED24C, 0x832ED420, 0x832ED55C, 0x832ED57C, 0x832ED8EC, 0x832ED90C, 0x832EE5E8, 0x832EE608,
+    0x832EF734, 0x832EF874, 0x832EF894, 0x832F153C, 0x832F155C, 0x832F6534, 0x832F6554, 0x832F6EF0,
+    0x832F6F10, 0x832F71E8, 0x832F7208, 0x832F73C8, 0x832F73E8, 0x832F7954, 0x832F7974, 0x832FAB90,
+    0x832FABBC, 0x832FB224, 0x832FB244, 0x832FB9C8, 0x832FB9E8, 0x832FDBB8, 0x832FDBD8, 0x832FDE78,
+    0x832FDF40, 0x832FE91C, 0x832FE93C, 0x832FEC0C, 0x832FEC2C, 0x8330E8A8, 0x8330E8D0, 0x8330EB9C,
+    0x8330EBC4, 0x8330F460, 0x8330F480, 0x83327318, 0x833273D0, 0x83327510, 0x833E7840, 0x8355AF60,
+    0x8355B900, 0x83576C18, 0x835779D0, 0x8357A358, 0x8357AEB8, 0x8357B048, 0x8357D8F0, 0x8357DA10,
+    0x8357DB28, 0x8357DC98, 0x8357DDD8, 0x8357DF80, 0x8357E370, 0x8357E6B8, 0x835976C8, 0x835986B0,
+    0x83598D00, 0x83599258, 0x835AD090,
+]
+
+# setjmp / longjmp, found by shape (peggle2-nx's method; tools/ppc_dis.py; a scan of the image for runs of stfd / lfd f14..f31
+# on one base register). setjmp 0x832EFE70: `lis r4,0x837B; lwz r0,13484(r4); cmpwi; mtctr; bnectr` (a hook word), then
+# `mflr; mfcr; stfd f14,0(r3) ... std r31,296(r3)` into the buffer at r3 (the same shape as Beautiful Katamari's); longjmp
+# 0x832EFB50: `mr r7,r3 ... lfd f14,0(r7)` reloads them from the buffer.
+setjmp_address = 0x832EFE70
+longjmp_address = 0x832EFB50
 
 project_name = "renut"
 file_path = "assets/default.xex"
