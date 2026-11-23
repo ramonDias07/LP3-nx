@@ -1,0 +1,150 @@
+# Lost Planet 3 (lp3-nx) notes
+
+Port of Lost Planet 3 (Xbox 360, Unreal Engine 3) to the Nintendo Switch on renut_nx_ultimate_base. The Switch is the goal;
+the PC build is only a bench. Dates are 2026-11-23. Nothing here has been built or run yet: this file covers the removal of
+the Beautiful Katamari layer, the first code generation and the calling-convention censuses.
+
+## Game
+
+| | |
+|---|---|
+| Title ID | 43430830 (media ID 09C0B498, version 0.0.0.5, filetime 2013-07-03) |
+| XDK | 2.0.21250 |
+| default.xex SHA-256 | 312d31c1f8346fde362f2c61182daa33019f408d57d95ab7bfafc6372cc0c571 |
+| Image | 0x82000000 + 0x1850000 (25,493,504 bytes), dumped to out/renut_image.bin by tools/codegen.ps1 |
+| Game files | app/assets (junction to the game root: default.xex and LostPlanetGame\); never committed |
+
+Names: RENUT_GAME_NAME "Lost Planet 3"; the Switch fallback path /switch/lp3-nx/lp3-nx.nro; the player's toml lp3.toml
+(src/renut_app.h; also read by sdk/src/ui/switch_code_blocks.cpp). The project keeps the base's internal name "renut".
+
+## Katamari layer removed
+
+Commit "remove Beautiful Katamari's game layer".
+
+Removed (git rm): src/cpu/katamari_stage_diag.cpp (game-state diagnostic at 0x82B0B568, and its call and declaration in
+src/renut_app.h), tools/make_katamari_tomls.py (its `apply` rule is folded into tools/make_test_toml.py),
+dist/switch/katamari-nx (renut*.toml and configs/), pgo/ (219 .gcda files of Katamari's profile; there is no pgo-inplace/),
+tools/switch/icon/katamari_icon.jpg (the cover art; the CMake icon is guarded by EXISTS, so the NRO has the default icon
+until a Lost Planet 3 one is made).
+
+Emptied, to a one-line comment or a bare skeleton (the Deadpool port's pattern):
+app/config/{hot_edges,hot_functions,locals_optout}.txt, renut_hooks.toml, renut_funcs.toml, indirect_promotions.txt,
+app/overrides.toml, src/cpu/hot/{hand,localized,localized_bulk}.txt (the hot-copy lists: no list means no copy; a list
+comes from a console profile of this game). app/config/lr_write_same_choice.json, r1_local_choice.json and renut_crt.toml
+were already empty or generic.
+
+app/renut_config.toml: the non_argument_as_local_keep list (about 800 Katamari functions), setjmp 0x827EB5D0 / longjmp
+0x827EB3B0 and the comments naming Katamari addresses were taken out; the general options (cr/ctr/xer as local, fp
+options, dform_disp_split, non_volatile_as_local with v64-v127 kept, elide_lr_stores) stay. This game's own values were
+found afterwards (next section).
+
+Changed for the new game: app/CMakeLists.txt (RENUT_GAME_NAME, fallback exe, katamari_stage_diag.cpp out of the sources,
+comment on the empty hot lists), app/cmake/banjo_renut_gpu.cmake (KATAMARI_RENUT_HOOKS default OFF, see below),
+app/katamari_switch.toml (player's options; the DLC unlock key removed) and app/katamari_switch_defaults.toml (23 lines of
+Katamari's per-function keys, katamari_hand_* and banjo_forwarder_program_id removed), src/renut_engine/dlc_install.cpp
+(Katamari's list of nine pack names the player could hide, and the katamari_dlc_unlock_packs key, removed),
+dist/switch/README.txt (a stub), tools/build_pc.bat, tools/run_pc_verify.ps1 (katamari_hand_* flags out).
+
+Kept, and why (decisions):
+
+- src/katamari_keys.cpp: no function address in it (cvar definitions and the frame limiter that CMake and the base's code
+  still reference), as in Deadpool. Left as is; only the "Katamari/" cvar group names and the file name are cosmetic.
+- src/cpu/hot/banjo_hand_natives.h and the `katamari_hand_*` cvars / `kNatives` table in src/cpu/banjo_hot_guest.cpp:
+  Katamari's hand-written natives are dead code here (hand.txt is empty, so none is instantiated). The addresses are only
+  in src/cpu/hot (where the tools allow guest addresses); the `sub_8xxxxxxx` mentions in the cvar descriptions of
+  banjo_hot_guest.cpp were replaced by `sub_xxxxxxxx`. Removing the code itself changes an enum and several tables that
+  other files read; it needs a build to prove, so it is left for the next step.
+- Renut's D3D hooks (app/src/renut_engine/gpu/**, tools/renut_hook_remap_katamari.py's output): written at Beautiful
+  Katamari's addresses and XDK 2.0.5632 offsets (d3d.h kDeviceOffset* ...). Not removed (renderer). KATAMARI_RENUT_HOOKS is
+  now OFF by default: the handlers compile and register nothing, because those addresses are unrelated functions here.
+  They must be remapped for XDK 2.0.21250 before the renderer works (step 3 of the porting prompt).
+- Other games' addresses in unbuilt files (app/src/me, app/src/native, renut_engine/hooks.cpp ...): banjo-nx's / nfsmw-nx's, not
+  Katamari's; kept. They are "stale mentions" for the hot-copy tool (docs/optimising-functions.md): Hooks reads every source
+  under app/src, so an address named there blocks a copy of the function with that address in this image. To count before the
+  first copy batch.
+- docs/katamari-notes.md and the other docs, README.md, THIRD_PARTY_NOTICES.md: the base's documentation, kept as the example.
+- File names katamari_switch*.toml and katamari_builtin_config.h.in, the KATAMARI_BUILTIN_CONFIG option and the kKatamari*
+  symbols: cosmetic renames left for later.
+- All values in katamari_switch_defaults.toml other than the removed lines are the base's (Katamari-tuned); unmeasured here.
+
+## Code generation
+
+Tool: tools/codegen.ps1 (REXGLUE_DUMP_IMAGE=out/renut_image.bin), then tools/post_codegen.py in full. Each codegen takes about
+3 to 4 minutes; post_codegen about 35 to 45 minutes.
+
+Runs and corrections, with evidence:
+
+1. First codegen: Validation failed, 5 UnresolvedCall ("target not in any function"). Each target is the start of a function
+   reached only by a tail `b`, right after a function-ending bctr / b (tools/ppc_dis.py). Registered in
+   app/config/renut_funcs.toml: 0x82FD6688 (from 0x82FC5704), 0x833EBD28 (from 0x833F056C), 0x833D5EC0 (from 0x833D602C),
+   0x8263DBB0 (from 0x82648874), 0x833914F0 (from 0x833A8E38).
+2. Second codegen: passed, with "Unresolved b target 0x8330FE30 from 0x83300CE8" (the generator turned it into a REX_FATAL).
+   0x83300CE8 is a thunk (`b 0x8330FE30`) after zero padding; 0x8330FE30 follows a `bl` and is a whole function that stores
+   r1, r14-r31, f14-f31 into a context at `lwz r5,356(*(r13+256))`: a thread-context capture (RtlCaptureContext shape), not
+   setjmp. Registered in config/renut_funcs.toml.
+3. setjmp / longjmp by shape (a scan of the image for runs of `stfd f14..f31` / `lfd f14..f31` on one base register, then
+   tools/ppc_dis.py): setjmp 0x832EFE70 (`lis r4,0x837B; lwz r0,13484(r4); cmpwi; mtctr; bnectr`, a hook word, then
+   `mflr; mfcr; stfd f14,0(r3) ... std r31,296(r3)`), longjmp 0x832EFB50 (`mr r7,r3 ... lfd f14,0(r7)`). Same shape as
+   Katamari's. In app/renut_config.toml as setjmp_address / longjmp_address. tools/crt_signatures.py and xdk_sigmatch.py were
+   not used: their databases are for XDK 2.0.11164, not 21250.
+4. non_argument_as_local: generated once WITHOUT it, tools/non_argument_audit.py app/generated --noreturn=832EFB50
+   (out/nonarg1.log: 306 ENTRY and 16 RET lines), tools/diet_keep_list.py: 88 ENTRY and 39 RET functions into
+   non_argument_as_local_keep; then generated WITH it. tools/read_before_write.py (the audit of non_volatile_as_local and
+   the share_registers list) was NOT run: to do before the first build (the Katamari port needed 44 split pieces).
+   elide_lr_stores is on as in the base; its premise (the link register read only by prologue saves, setjmp / longjmp and the
+   C runtime's exception helpers) is not audited for this game's UE3 exception code. To do.
+5. built_ptr_scan, see the next section: five callbacks registered in app/overrides.toml, then a third codegen and a second
+   full post_codegen.
+
+Final state (after the third codegen and its post_codegen):
+
+- 86,097 registered functions, 69,217 `.pdata` functions, 85,806 `DEFINE_REX_FUNC` in the generated sources (620 generated
+  files). No `[[switch_tables]]` or `indirect_calls` entries were needed: the generator raised no switch-table error. A scan
+  like tools/switch_check.py was not run (to do).
+- Gaps: none reported by the generator beyond the 11 starts registered by hand (5 + 1 + 5).
+- post_codegen summary: 85,806 functions; indirect_calls 43,587 bctrl sites tagged (0 promoted: the list is empty);
+  loop_barriers 40,380 loop headers, 27,699 with a barrier; reg_liveness 259,369 direct call sites (257,212 with registers
+  not handed over) and 45,027 indirect call sites (42,065 with scratch vector registers not handed over), exit bound on;
+  inline_leaves 7,592 tiny leaves, 16,561 calls to 7,684 inline copies; lr_preserve 81,465 of 85,806 preserve ctx.lr;
+  store_cards 290,001 D-form, 17,633 X-form, 9,082 vector, 83 dcbz, 684 CAS, 831 stvlx, 327 stvrx, 29 MMIO-capable;
+  guest_cas 549 sites; guest_fences 20 sync, 290 lwsync, 21 eieio; fp_env_files 14 files; localize_native 0 copies (the
+  lists are empty); hot_layout 0.
+
+## built_ptr_scan
+
+First run (86,092 functions registered): 5 candidates. Each decodes as a complete function ending in bctr (vcall or tail
+thunks), is built with lis + addi and stored into an object or a stack table next to siblings that are registered, so each
+is a callback that would stop the game with "unregistered function". All five registered in app/overrides.toml with the
+evidence:
+
+| Function | Built at | What |
+|---|---|---|
+| 0x82C04430 | 0x82C04D1C | stored `stw r7,476(r3)` beside 0x82C04408 (472) and 0x82C04468; `lwz r3,12(r3)` ... `bctr` |
+| 0x83164A38 | 0x83164A70, 0x83164B0C | stored at 36(r3) / 40(r31) beside 0x83164A10; vcall thunk (global 0x83787734, slot 12) |
+| 0x83385180 | 0x83387A34 | stack function table (80(r1)) with 0x83385160, 0x833851D8, 0x83385200; vcall thunk |
+| 0x833851B0 | 0x83387A30 | same table (84(r1)); vcall thunk |
+| 0x8344E508 | 0x8344FDDC | object field; `lwz r11,0(r3); lwz r10,40(r11); mtctr; bctr` |
+
+After a new codegen + full post_codegen: 0 candidates (86,097 registered).
+
+## Calling-convention census
+
+Run on the final generated tree.
+
+tools/cc_entry_census.py: reading a vector register on entry: 352 functions; volatile vector register read right after a
+call site: 66 sites; pointer-reached functions 43,166. Last line: "pointer-reached functions reading v0 or v32-v63 on entry
+(must be none): none". PASS.
+
+tools/cc_exit_census.py: 45,027 indirect call sites; 26 with a register of EXIT_DEAD read after the call (r0 15 reads, v51 12,
+v58 9, v50 7, v52 7, v43/v44 6, v57/v59 5, v36/v37 4, v56 3, r12, f0, f5-f13, v5, v42, v45-v49, v53-v55 2 each).
+tools/cc_exit_reads.py (125 reads in 45 forms):
+
+- `twi 31,r0,22` (13 reads of r0, all in sub_8366A7C0): an unconditional trap; the value of r0 is irrelevant to it.
+- `vpkuhus128 / vpkuwus128 vD,vA,vB` (about 50 reads of v36, v37, v43, v44, v50-v52, v56-v59, in sub_82909528, sub_82411D78,
+  sub_826C30A0, sub_82903CE8): in the generated code the pack builds all 16 bytes in vTemp and stores them to vD
+  (checked for sub_82909528 v50: it is a pure write of vD). The census counts vD of this form as a read: judged a false
+  positive of the form, not verified for every site.
+- `nand rN,rN,rN` (2 call sites in sub_82827B28, insn 237 and 268, reported against 29 registers: r0, r12, f0, f5-f13,
+  v5, v42-v58): NOT understood; the first look at the generated text around the call did not show a read of those
+  registers. UNRESOLVED: look at it before trusting the exit bound (SASRT_REG_LIVENESS_EXIT_ABI) for this game. No flags
+  were changed.
