@@ -77,11 +77,14 @@ REX_INPUT_MAP_CVARS(p4, "Player 4");
 
 // blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
 // combo to open the menu"): the game menu's buttons (DispatchMenuShortcuts), and the gate in Poll follows them.
-REXCVAR_DEFINE_STRING(input_menu_combo, "A+B+X+Y+L+R", "Input",
+// lp3-nx (2026-11-24): + and - together, the quick menu's chord in the port menu model (the Budokai 3 and X-Men Origins
+// Wolverine ports); the base had A+B+X+Y+L+R.
+REXCVAR_DEFINE_STRING(input_menu_combo, "PLUS+MINUS", "Input",
                       "The Switch buttons that open the game menu, held together: two or more of A B X Y L R ZL ZR PLUS "
                       "MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR, joined by + (for example \"L+R+MINUS\"). A name "
-                      "not known, or a single button, keeps A+B+X+Y+L+R. While two or more of its L, R, ZL and ZR are "
-                      "held, its other buttons do not reach the game");
+                      "not known, or a single button, keeps PLUS+MINUS. While two or more of its L, R, ZL and ZR are "
+                      "held, its other buttons do not reach the game; a combination with none of them (PLUS+MINUS) is "
+                      "kept from the game once all its buttons are down");
 
 // Single Joy-Cons (one per player, for multiplayer) are held sideways: the system is told so (it then turns the
 // stick for that grip), and the four buttons under the player's right thumb become the face buttons. SL and SR are
@@ -275,6 +278,8 @@ void BuildButtonTables() {
 
 // blur-nx (2026-11-18): the game menu's buttons (input_menu_combo; SetGameMenuCombo): 0 until Setup sets them.
 std::atomic<uint64_t> g_game_menu_combo{0};
+// lp3-nx (2026-11-24): the app's hook for the port's chords (SetChordHook): quick menu, advanced menu, capture.
+std::atomic<ChordHook> g_chord_hook{nullptr};
 
 // "A+B+X+Y+L+R" -> their buttons; 0 when a name is unknown or there are fewer than two.
 uint64_t ParseMenuCombo(const std::string& text) {
@@ -670,9 +675,8 @@ X_STATUS SwitchInputDriver::Setup() {
   BuildButtonTables();
   // blur-nx (2026-11-18): the game menu's buttons.
   if (!SetGameMenuCombo(REXCVAR_GET(input_menu_combo))) {
-    REXLOG_WARN("input_menu_combo = \"{}\": not two or more known buttons; A+B+X+Y+L+R",
-                REXCVAR_GET(input_menu_combo));
-    SetGameMenuCombo("A+B+X+Y+L+R");
+    REXLOG_WARN("input_menu_combo = \"{}\": not two or more known buttons; PLUS+MINUS", REXCVAR_GET(input_menu_combo));
+    SetGameMenuCombo("PLUS+MINUS");
   }
   hidPermitVibration(true);
   initialized_ = true;
@@ -876,6 +880,10 @@ void SwitchInputDriver::Poll(size_t index) {
     const uint64_t first = combo & kHeldFirst;
     if (std::popcount(first) >= 2 && (held & first) == first)
       held &= ~(combo & ~first);
+    // lp3-nx (2026-11-24): a combination with no shoulder or trigger (+ and -): once all its buttons are down the
+    // game does not see them (the first one pressed still reaches it for a poll).
+    else if (first == 0 && combo != 0 && (held & combo) == combo)
+      held &= ~combo;
   }
   X_INPUT_GAMEPAD gamepad{};
   ButtonTable table;  // blur-nx (2026-11-18): a copy (the game menu may rebuild the maps meanwhile)
@@ -962,6 +970,17 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
     rex::ui::VirtualKey keystroke;
   };
   constexpr uint64_t kModifier = HidNpadButton_L | HidNpadButton_R;
+  // lp3-nx (2026-11-24): tell the app's hook (if it set one) that a chord of the port menu model was pressed. On the UI
+  // thread, as the keys above; the hook logs it ([LP3 menu]) and, for L3 + R3, writes the diagnostic capture.
+  auto notify_chord = [this](int chord) {
+    const ChordHook hook = g_chord_hook.load(std::memory_order_acquire);
+    if (!hook) return;
+    auto run = [hook, chord] { hook(chord); };
+    rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+    if (!window || !window->app_context().CallInUIThread(run)) {
+      run();
+    }
+  };
   static const Shortcut kShortcuts[] = {
       {HidNpadButton_Up, rex::ui::VirtualKey::kF3},
       {HidNpadButton_Right, rex::ui::VirtualKey::kF4},
@@ -991,6 +1010,7 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
         press();
       }
       REXLOG_INFO("menu shortcut: {}", rex::ui::VirtualKeyToString(vk));
+      if (kShortcuts[i].button == HidNpadButton_Right) notify_chord(kChordAdvancedMenu);  // L + R + Right
     }
     slot.menu_shortcuts = now ? (slot.menu_shortcuts | bit) : (slot.menu_shortcuts & ~bit);
   }
@@ -1052,9 +1072,28 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       press();
     }
     REXLOG_INFO("menu shortcut: the game menu (input_menu_combo)");
+    notify_chord(kChordQuickMenu);  // + and - by default
   }
   slot.menu_shortcuts =
       game_menu_now ? (slot.menu_shortcuts | kBitGameMenu) : (slot.menu_shortcuts & ~kBitGameMenu);
+
+  // lp3-nx (2026-11-24): L3 + R3 (both stick clicks) is the diagnostic capture's chord in the port menu model: once
+  // per press, to the app's hook (app/src/lp3_diag.h writes lp3_diag/). The clicks still reach the game.
+  const uint64_t kBitCapture = uint64_t(1) << 11;
+  constexpr uint64_t kCaptureButtons = HidNpadButton_StickL | HidNpadButton_StickR;
+  const bool capture_now = (held & kCaptureButtons) == kCaptureButtons;
+  const bool capture_before = (slot.menu_shortcuts & kBitCapture) != 0;
+  static std::atomic<int64_t> capture_last_ms{INT64_MIN / 2};  // one dispatch per 500 ms across slots, as the menu's
+  const int64_t capture_now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+  int64_t capture_prev_ms = capture_last_ms.load(std::memory_order_relaxed);
+  if (capture_now && !capture_before && capture_now_ms - capture_prev_ms >= 500 &&
+      capture_last_ms.compare_exchange_strong(capture_prev_ms, capture_now_ms, std::memory_order_relaxed)) {
+    REXLOG_INFO("menu shortcut: L3 + R3 (diagnostic capture)");
+    notify_chord(kChordCapture);
+  }
+  slot.menu_shortcuts = capture_now ? (slot.menu_shortcuts | kBitCapture) : (slot.menu_shortcuts & ~kBitCapture);
 }
 
 void SwitchInputDriver::ShowControllerApplet() {
@@ -1386,5 +1425,8 @@ bool SetGameMenuCombo(const std::string& text) {
   REXLOG_INFO("game menu buttons: {}", text);
   return true;
 }
+
+// lp3-nx (2026-11-24): the app's hook for the chords (a plain function; once, before the pads are read).
+void SetChordHook(ChordHook hook) { g_chord_hook.store(hook, std::memory_order_release); }
 
 }  // namespace rex::input::nx

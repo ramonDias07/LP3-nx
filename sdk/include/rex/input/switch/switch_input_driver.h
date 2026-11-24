@@ -26,6 +26,14 @@ void RebuildButtonMaps();
 // false (nothing changed) when the text is not two or more known buttons. Any thread.
 bool SetGameMenuCombo(const std::string& text);
 
+// lp3-nx (2026-11-24): the chords of the port menu model (the Budokai 3 and X-Men Origins Wolverine ports) that the app
+// is told of, once per press, on the UI thread: + and - together (input_menu_combo; the quick menu), L + R + Right (the
+// advanced settings; the SDK's own F4 key goes to the SDK settings overlay too) and L3 + R3 (the diagnostic capture).
+// One hook for all (a plain function; set it before the pads are read). The controller keys themselves still work.
+enum Chord : int { kChordQuickMenu = 0, kChordAdvancedMenu = 1, kChordCapture = 2 };
+using ChordHook = void (*)(int chord);
+void SetChordHook(ChordHook hook);
+
 // Polls the pads directly from HID shared memory on the calling guest thread.
 // Unlike the SDL driver it needs no window and no UI-thread event pump.
 //
