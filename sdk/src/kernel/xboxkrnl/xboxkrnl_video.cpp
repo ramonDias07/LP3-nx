@@ -12,6 +12,8 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <rex/diag/lp3_diag.h>
+
 #include <algorithm>
 #include <atomic>
 #include <string>
@@ -81,6 +83,8 @@ float GetConfiguredVideoModeRefreshRate() {
 void WarnNoGpuEmulation(const char* export_name, std::atomic<bool>& warned) {
   if (!warned.exchange(true)) {
     REXKRNL_WARN("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
+    rex::lp3diag::Phase("gpu", std::string("the game started its GPU (") + export_name +
+                                   "), and this build has no renderer: its video calls are ignored");
   }
 }
 }  // namespace

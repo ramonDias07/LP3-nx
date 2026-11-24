@@ -11,6 +11,7 @@
 
 #include <rex/assert.h>
 #include <rex/audio/audio_driver.h>
+#include <rex/diag/lp3_diag.h>
 #include <rex/audio/audio_system.h>
 #include <rex/audio/flags.h>
 #include <rex/audio/xma/decoder.h>
@@ -278,6 +279,7 @@ X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg, s
 
   clients_[index] = {driver, callback, callback_arg, ptr, true};
   REXLOG_INFO("[audio] render driver client {} registered (callback {:08X})", index, callback);
+  rex::lp3diag::Phase("audio", fmt::format("first audio client registered (client {}, callback {:08X})", index, callback));
 
   if (out_index) {
     *out_index = index;

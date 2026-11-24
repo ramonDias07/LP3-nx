@@ -17,6 +17,7 @@
 #include <thread>
 
 #include <rex/cvar.h>
+#include <rex/diag/lp3_diag.h>
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_file.h>
@@ -60,6 +61,12 @@ REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
+
+// lp3-nx (2026-11-24): the one copy of the diagnostic tables (sdk/include/rex/diag/lp3_diag.h).
+rex::lp3diag::State& rex::lp3diag::S() {
+  static State state;
+  return state;
+}
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
@@ -367,6 +374,7 @@ inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
   MaxAtomic(g_io.us_read_worst, us);
 
   const bool reread = NoteRange(path, displacement, bytes);
+  rex::lp3diag::NoteRead(path, bytes);  // lp3-nx: [LP3 video] for the Bink files
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
@@ -520,8 +528,16 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   *handle_out = handle;
   if (XFAILED(result)) {
-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    // lp3-nx (2026-11-24): a file or folder that does not exist is summed up per folder ([LP3 io], sdk/include/rex/
+    // diag/lp3_diag.h) instead of one line per try (the game looks for the _PTB, _LOC and .wmv variants of every
+    // movie, and for a few other names, one by one); any other failure keeps its line.
+    if (result == 0xC000000Fu || result == 0xC0000034u || result == 0xC000003Au) {
+      rex::lp3diag::NoteMissing(target_path);
+    } else {
+      REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    }
   } else {
+    rex::lp3diag::NoteOpened(target_path);
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
   return result;

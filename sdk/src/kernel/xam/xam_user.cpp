@@ -12,6 +12,8 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <rex/diag/lp3_diag.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -125,6 +127,7 @@ uint32_t EffectiveLanguage() {
     }
 #endif
     REXLOG_INFO("language: {} (the key says \"{}\")", id, name);
+    rex::lp3diag::Phase("language", fmt::format("the game asked for its language: id {} (the key says \"{}\")", id, name));
     return id;
   }();
   return language;

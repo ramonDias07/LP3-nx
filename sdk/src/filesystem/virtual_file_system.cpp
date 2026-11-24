@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/diag/lp3_diag.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
 #include <rex/string.h>
@@ -120,6 +121,9 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
     return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
   });
   if (it == devices_.cend()) {
+    // lp3-nx (2026-11-24): the first try on a device that is not mounted is logged in full, the next ones are
+    // counted ([LP3 io] summary lines): the game asks for the UPDATE device over and over.
+    if (!rex::lp3diag::FirstNoDevice(std::string(path))) return nullptr;
     REXFS_WARN("VFS: '{}' -> [no device]", path);
     // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
     // not an actual problem nor something we care about.
