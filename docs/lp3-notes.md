@@ -325,3 +325,41 @@ they need two images) could not run. What was used instead:
 - post_codegen was run in full again after the hooks moved (app/config/renut_gpu_funcs.toml lists the 317 hooked addresses; direct_calls
   --check: 0 convertible). The stamp and the manifest were not touched.
 - `KATAMARI_RENUT_HOOKS` (the option keeps its name) is ON by default now: the hooks register at this game's addresses.
+
+## Test 3's crash: the vertex shader bind at 823E73D0 (step 2.2, 2026-11-24)
+
+Test 3 (renut-wip f8f93f3d, console): boot, deko3d up, ~237 shaders created, crash at 11 s: read of guest 0x70330000 (the end of the
+stack page) in `sub_823E73D0`, called from `sub_82C1A4E8` (0x82C1A73C), r1 = 0x7032F440.
+
+- **What 823E73D0 is** (tools/ppc_show.py): the first release's five-argument `D3DVertexShader_Bind(shader, Flags, declaration,
+  strides, pixel shader)` in XDK 21250 (the unhooked "D3DVertexShader_Bind" of tools/renut_hook_map_lp3.txt, Katamari 8263FBD0). One caller
+  (the game's shader wrapper 82C1A4E8, which passes r3 = *(wrapper)+8 = the CreateVertexShader result, r4 = 0, r5 = the declaration,
+  r6 = a 16-word stride array on its stack, r7 = a pixel shader). Evidence from the code: it copies `r6[i] >> 2` as bytes into a
+  stack buffer for `i = 0 .. r5[28]` (the declaration's highest stream, stored by 823DC780 at +28, elements at +52), calls 823E64D0 /
+  823E6390 / 823E65F8 to patch the vertex fetch constants at shader +872 / +896 (the 872-byte VS container XGRegisterVertexShader
+  823DC3B0 memsets) and ends with `ori 0x40` on the flags at +872. This is the same function rehatched-nx's port 173 note describes
+  ("Unhooked, the game's own Bind read a declaration record of CreateVertexDeclaration's hook as its own and ran off the stack").
+- **Why it crashed**: Renut's CreateVertexDeclaration hook (823DC870) returns a host record whose guest block holds no XDK layout.
+  The crash dump's r5 (0xBBCA3D70) has +24 = 0x02000000 and +28 = 0x703DCABB, which is the record's own address stored byte-swapped. The
+  loop count read from +28 is 0x703DCABB, so the stack-buffer loop walked r6 up past 0x70330000 (x0 = 0x7032FFFC, w2 = 0x70330000 in the
+  host registers: the `ldr w3,[x19,w2]` of `lwzu r8,4(r10)`). r3 / r7 in the dump are our type-6 / type-7 shader records (Common 6 / 7,
+  refs 1), which is the expected pair.
+- **Fix**: the hook `BANJO_RENUT_HOOK(sub_823E73D0, D3DVertexShader_Bind_flags_hook)` (the five-argument handler already in
+  hooks/shader.cpp; it binds the shader to the declaration record and the strides in Renut's own tables and ignores Flags and the last
+  register). `app/config/renut_gpu_funcs.toml` lists the address, and the one direct call to it in the generated code
+  (renut_recomp.71.cpp, `__imp__sub_823E73D0` at 82C1A73C, which post_codegen's direct_calls would have left alone had the address been
+  listed) was changed to the hooked entry by hand, so no codegen / post_codegen was rerun (renut_gpu_funcs.toml is not an input of
+  codegen.d). A later full post_codegen gives the same call.
+- **Confidence**: high that this function is the bind and that the unhooked run is the crash (the loop count, the dump and rehatched-nx's
+  identical failure agree). The arguments' registers (r3 shader, r5 declaration, r6 strides) are read from the code and the caller.
+  Whether the next unhooked function (the "not found" list) crashes after it is unknown; the test will say.
+
+### Shaders of test 3 in the package
+
+The console captured 237 shaders (201 pixel, 36 vertex) into `shader_capture/`; none is in the image's 9. They were copied (the capture
+folder kept) into `out/renut_shader_dump` (246 with the image's), and the base's path was run by hand with the repository's
+tools (tools/switch_shaders.ps1's steps, usogeral's Python, the PC tree's `app/out/pc-renut` XenosRecomp): early-alpha pass 1 and
+tools/renut_early_alpha.py, the translation with BANJO_HLSL_OVERRIDE and BANJO_DEKO3D_SPIRV_DIR, tools/deko3d_shaders.py,
+deko3d_glsl_opt.py, deko3d_shader_package.py (-> app/out/renut_switch/deko3d_glsl_switch.cpp) and
+renut_switch_shader_cache.py (-> shader_cache_switch.cpp). One shader failed to translate: vs_0ff548d34e454b3d
+(dxc: "partial explicit stage input location assignment via vk::location(X) unsupported").

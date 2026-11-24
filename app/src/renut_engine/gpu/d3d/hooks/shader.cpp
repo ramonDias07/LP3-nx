@@ -945,7 +945,7 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 // CreateVertexDeclaration's hook as its own and ran off the stack. Not bound here (Katamari's XDK has the three-argument
 // form above); a port at such an XDK binds it at its address in place of D3DVertexShader_Bind_hook:
 //   BANJO_RENUT_HOOK(sub_<its address>, D3DVertexShader_Bind_flags_hook);
-[[maybe_unused]] void D3DVertexShader_Bind_flags_hook(u32 shader_va, u32 /*flags*/, u32 declaration_va,
+void D3DVertexShader_Bind_flags_hook(u32 shader_va, u32 /*flags*/, u32 declaration_va,
                                                       mapped_u32 stream_strides, u32 /*index*/) {
   D3DVertexShader_Bind_hook(shader_va, declaration_va, stream_strides);
 }
@@ -1017,6 +1017,6 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 BANJO_RENUT_HOOK(sub_823DC4A8, D3DDevice_CreateVertexShader_hook);  // D3DDevice_CreateVertexShader  // katamari-nx: N&B sub_826377C0, signature 0.85 (next 0.55)  // lp3-nx: Katamari sub_824D6120, D3DDevice_CreateVertexShader: 240 bytes, as the pixel one with 823DC3B0
 BANJO_RENUT_HOOK(sub_823DC0C0, D3DDevice_CreatePixelShader_hook);  // D3DDevice_CreatePixelShader  // katamari-nx: N&B sub_826375D8, D3DDevice_CreatePixelShader: CreateVertexShader takes sub_824D6120 (0.85); this one's next best, 0.66  // lp3-nx: Katamari sub_824D6010, D3DDevice_CreatePixelShader: 240 bytes (gap 0xF0), r3 = the function (no device argument), allocs 40+size, calls 823DC088, returns the record
 BANJO_RENUT_HOOK(sub_823DC870, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // katamari-nx: N&B sub_826379A0, signature 0.77 (next 0.47)  // lp3-nx: Katamari sub_824D4C50, D3DDevice_CreateVertexDeclaration: 128 bytes (gap 0x80), r3 = the elements, calls 823DC780
-BANJO_RENUT_UNHOOKED_HOOK(sub_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind  // katamari-nx: not hooked (D3DVertexShader_Bind: no clear counterpart (sig 0.35/0.28))  // lp3-nx: not hooked (D3DVertexShader_Bind)
+BANJO_RENUT_HOOK(sub_823E73D0, D3DVertexShader_Bind_flags_hook);  // D3DVertexShader_Bind  // katamari-nx: not hooked (D3DVertexShader_Bind: no clear counterpart (sig 0.35/0.28))  // lp3-nx: 823E73D0, the first release's five-argument form (shader, flags 0, declaration, strides, pixel shader): the guest walked a Renut declaration record (+28 is not a count there) off the stack end in test 3
 BANJO_RENUT_HOOK(sub_823DC3B0, XGRegisterVertexShader_hook);  // XGRegisterVertexShader  // katamari-nx: N&B sub_826376C8, signature 0.91 (next 0.32)  // lp3-nx: Katamari sub_824D4838, XGRegisterVertexShader: 248 bytes (gap 0xF8): memset 872, +32 = r4 (physical), type 6, refs 1, BaseFlush 0xFFFF0000
 BANJO_RENUT_HOOK(sub_823DC088, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // katamari-nx: not hooked (XGRegisterPixelShader: no counterpart (sig 0.26))  // lp3-nx: Katamari sub_826375A0, XGRegisterPixelShader: 56 bytes (gap 0x38): type 7, refs 1, +20 = 0xFFFF0000, +24 = r4

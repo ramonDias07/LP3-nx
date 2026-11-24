@@ -141,7 +141,7 @@
 82634B90  -  D3D_InvalidateConstants
 82BC8078  -  D3D_IsFusion
 8263D4B8  -  D3DResource_GetDevice
-8263FBD0  -  D3DVertexShader_Bind
+8263FBD0  823E73D0  =D3DVertexShader_Bind_flags_hook  D3DVertexShader_Bind: 392 bytes, one caller (82C1A4E8 via 82C1A73C); args r3 = vertex shader (type 6), r4 = 0 flags, r5 = declaration, r6 = strides array (bytes >> 2 into a stack buffer, count = declaration +28), r7 = pixel shader; the test-3 crash: unhooked, it read a Renut declaration record (+28 = its own address, little-endian) as the count
 824A3D40  -  D3DDevice_SetTexture_Inline
 824EFBC8  -  BeginTiling (raw)
 824F0150  -  EndTiling (raw)
