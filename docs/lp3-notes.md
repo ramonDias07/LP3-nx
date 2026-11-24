@@ -148,3 +148,65 @@ tools/cc_exit_reads.py (125 reads in 45 forms):
   v5, v42-v58): NOT understood; the first look at the generated text around the call did not show a read of those
   registers. UNRESOLVED: look at it before trusting the exit bound (SASRT_REG_LIVENESS_EXIT_ABI) for this game. No flags
   were changed.
+
+## PC bench (RENUT=OFF, emulated GPU)
+
+Commands (all from tools\, with the portable toolchain of usogeral; no C:, TEMP in usogeral\work\tmp):
+`tools\build_pc.bat` (RENUT=OFF), `powershell -File tools\run_pc.ps1 -Seconds N -Name boot1 [-Visible] [-Extra "--gpu_plugin=xenos"]`.
+
+Build fixes:
+
+- tools/run_pc.ps1: the default game folder was Katamari's `D:/beautifulkatamari/game`; now `<repo>\game` (the junction).
+- The shader step of the PC build needs `out\glslang\StandAlone\glslangValidator.exe`; tools\build_glslang.bat builds it from
+  the SDK. Reused instead the one in usogeral\compilacao\glslang-build (copied with libc++.dll and libunwind.dll from the
+  clang64 bin; `out\` is not tracked). No clang_rt.builtins problem appeared.
+- With RENUT=OFF the link failed on eight symbols of Renut's GPU target (banjo::display_sync::*, renut::frame_stats::
+  OnGameThreadWait) called by katamari_keys.cpp (frame limiter) and the profiler. app/src/renut_engine/renut_off_stubs.cpp
+  has no-op stubs, added to the target only when BANJO_RENUT_RENDERER is OFF.
+- A build regenerates the code by itself (codegen + the whole post_codegen, 45 to 60 minutes, inside `ninja`) when
+  `app/generated/codegen.build.stamp` (one of the outputs of that custom command) is older than an input in
+  `codegen.d` (xex, config tomls, overrides.toml, renut_manifest.toml), when the generator `sdk\out\win-amd64exglue.exe`
+  relinks, and, seen four times, after a `touch` of the stamp (the first builds ran with a touched stamp: each
+  regenerated; builds without any touch did not). The generator also rewrites `app/renut_manifest.toml` (line endings
+  only): `git checkout` of it before a build made it newer than the stamp. Rules that worked: after a regeneration do not
+  touch the stamp or restore the manifest before the next build; change the manifest only through `git update-index
+  --assume-unchanged app/renut_manifest.toml` if the diff is a nuisance; a change of a CMakeLists.txt relinks the generator
+  and regenerates once.
+
+Boot rounds (logs in out\pc_runs\<name>\):
+
+1. boot1 (no GPU plugin, minimised): "Call to invalid or unregistered function at guest address 0x835C50E0" after 2.5 s.
+   A 38-instruction function, between sub_835C46C8 and sub_835C5178, pointed to from data (0x836935DC): the class 1 of
+   docs/codegen-crash-fixes.md. The structural sweeps had not been run for this game. `tools/pointer_fixpoint.py` (201
+   functions, one pass) and `tools/gap_sweep.py` (231, 4 passes) registered 432 functions in app/overrides.toml (commit
+   392d7e3a), then a full codegen and post_codegen. built_ptr_scan: 0 candidates (86,515 functions).
+   Afterwards boot1 ran the full 90 s with no crash: the game reads its TOC files and Coalesced_INT.bin, opens
+   Movies\StartupCapcomSpark.bik, then idles (no GPU plugin: Vd* calls ignored, "no hay imagen del juego que capturar").
+2. boot2 (`--gpu_plugin=xenos`): access violation at guest 0x70460008 in sub_824B24F0 right after
+   "[enhancements] DIFFERENCE: r1 mirror: a callee returned with r1 0x7045ffb0". See next section.
+
+## XDK fibers (0x8330FE30)
+
+0x8330FE30 (reached by the thunk 0x83300CE8 from sub_824B24F0 and sub_824B2538, the two Fiber methods) is the XDK's
+SwitchToFiber, not RtlCaptureContext: it saves r1 (+48), lr (+28), cr (+296), r14-r31 (+152), f14-f31 (+424), v64-v127
+(+1616) into the current fiber's context (`*(*(r13+256)+356)`), loads those of the target (r3), stores r3 as the current
+context and ends in `b KeSetCurrentStackPointers` (r3 = new r1, r5-r7 = fields +4/+8/+12 of the context). The SDK's
+import only sets r1; in recompiled code the call chain lives on the host stack, so execution returned into the old
+frame with the new fiber's r1. Fix: app/src/renut_engine/guest_fibers.cpp hooks sub_8330FE30 and gives every guest fiber
+context a host fiber (Windows CreateFiber / SwitchToFiber), saving and restoring the thread's PPCContext around the
+switch; a context never switched out starts a new host fiber that calls the function at its saved lr. The Switch has no
+fibers in libnx: a context switch of its own (aarch64 assembly or ucontext-like) is still to write (pending).
+
+Result (boot5, `--gpu_plugin=xenos`, 100 s, no crash, no [critical]): 12 fiber switches in the first 2.5 s between the
+thread's own context (400203B0) and one new fiber (40020E10, start stub 0x8330FE20, r1 7045FFB0), then the game idles
+on the title screen: the capture at 60 s (out\pc_runs\boot5\captura_004_0060s.png, 1280x720) shows the "LOST PLANET 3"
+title with START and the Capcom 2013 line, audio playing (XMA 1875 kicks per 10 s). Not yet tried: input past the title,
+the intro movies (StartupCapcomSpark.bik opens in boot1; the capture shows the title, so they were skipped or played in
+the first 15 s), the menu. Fiber details found on the way:
+
+- The hook must also do the capture half the original did in guest memory (`std r1,48(r5)`): the switch back reads r1
+  there (first try: r1 = 0 after the switch, r1 mirror DIFFERENCE "callee returned with r1 0x0").
+- The new fiber's lr is 0x8330FE20, a stub that reads r31 (the function) on entry. Recompiled code keeps r31 in a local
+  that starts at zero (non_volatile_as_local), so the start stub's calls are made by the hook (0x83300CF8 with r3 = r31).
+- Other functions read from `ctx` registers only when listed with share_registers; none else was needed so far.
+- Pending: Switch implementation of the fibers (no host fibers in libnx).

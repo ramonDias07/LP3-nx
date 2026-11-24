@@ -210,6 +210,7 @@ set(RENUT_SOURCES
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
 	src/renut_engine/FPS.cpp
+    src/renut_engine/guest_fibers.cpp  # lp3-nx: the XDK fibers (SwitchToFiber 0x8330FE30) as host fibers
     # CPU/GPU profiler ported from UnleashedRecomp-NX (see src/profiler/profiler.h).
     src/profiler/profiler.cpp
     # Native renderer (from masseffect-nx, itself derived from nfsmw-nx): reads the game's PM4 ring and draws with
