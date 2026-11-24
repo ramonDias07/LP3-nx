@@ -47,9 +47,9 @@ using namespace renut::gpu;
 
 // N&B's XMemFree (0x822089F0), its own allocator (not D3D code): for the
 // memory of resources N&B's code allocated itself.
-// katamari-nx: Beautiful Katamari's XMemFree is sub_824CAB98 (the hardware-device init frees with
+// lp3-nx: Lost Planet 3's XMemFree is sub_82C20EE0 (the device init frees with `lis r4,0xB1800000` at 823EB40C; was Katamari's sub_824CAB98) (the hardware-device init frees with
 // `lis r4,0xB1800000; li r3,0; bl` to it where N&B's calls sub_822089F0).
-REX_IMPORT(__imp__sub_824CAB98, GameXMemFree, void(u32, u32));
+REX_IMPORT(__imp__sub_82C20EE0, GameXMemFree, void(u32, u32));
 // The kernel's physical memory, as XPhysicalAlloc / XPhysicalFree use it.
 REX_IMPORT(__imp__MmAllocatePhysicalMemoryEx, MmAllocatePhysicalMemoryEx,
            u32(u32, u32, u32, u32, u32, u32));
