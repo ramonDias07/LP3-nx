@@ -222,3 +222,72 @@ the first 15 s), the menu. Fiber details found on the way:
   about 1 hour. The test NRO is built with -DBANJO_SWITCH_RECOMP_OLEVEL=1 -DBANJO_RENUT_RENDERER=OFF
   (CMAKE_EXTRA="..." tools\build_switch.bat; app/out/switch/renut.nro, 86.7 MB). It is slower than the real build; not for measuring.
 - Logs are off in the built-in defaults (log_level = "off"); for the test put `log_level = "info"` and `log_file_writer = true` in lp3.toml.
+
+## Logs, diagnostics and menu chords (2026-11-24)
+
+The user asked for the log and capture patterns of the Budokai 3 (B3deko 0.1.x) and X-Men Origins Wolverine (XMOW 0.1.20) ports
+and the menu chords of the port menu model (modelo-menu-port/LEIA-ME.md, section 3). Reference material read: B3deko/logs,
+B3deko/b3_deko_diag, XMOW trabalho/testes-console/teste27-0.1.20, xmow-nx/graphics.cpp (the L3 + R3 code).
+
+### What each port writes on the SD card
+
+| | Budokai 3 (B3deko) | X-Men Origins Wolverine (XMOW) | lp3-nx before | lp3-nx now |
+|---|---|---|---|---|
+| Log of the run | `logs/budokai3_NNN.log`, one per start | `logs/xmow_NNN.log`, one per start | `logs/renut_NNN.log` (and only with a hand-made `lp3.toml`: the built-in default was log off) | `logs/lp3_NNN.log`, on by default (info + log_file_writer) while the port is in development |
+| SDK logs | `logs/rex/rex_perfil.log`, `rex_stderr.log`, `rex_crash.log` when a crash happens | `logs/rex/rex_perfil.log`, `rex_stderr.log`, `rex_crash_prev.log` | `logs/rex/rex_profile.log`, `rex_stderr.log` (+ `.prev.log` of each: the base rotates them; `rex_crash.log` on a crash) | same (English names of the base kept; the .prev rotation is already there) |
+| Header of a log | `[B3 perfil] ativo=... dock=...` | `[XMOW sessao] ===== XMOW 0.1.20 / build / inicio / modo =====`, pack and config line, "the earlier session left rex_crash_prev.log" | `[build] ...` line only (late: after the language line) | `[LP3 session]` (first line of the log), `[LP3 build]`, pack / config / game_root, renderer state, log settings, earlier `rex_crash.log`, the three chords |
+| Marked lines | `[B3 perfil] [B3 fase] [B3 velocidade] [B3 limite fps] [B3 gpu boost] [B3 Deko escala]` (+ shader, passe, entrada, audio, menu hint ...) | `[XMOW sessao] [xmow perf] [xmow res] [xmow menu] [xmow quadro] [xmow saida] [xmow vsync] [xmow gpu boost] [XMOW mapa] [xmow hitch] [XMOW captura]` | none | `[LP3 session] [LP3 build] [LP3 fase] [LP3 io] [LP3 video] [LP3 estado] [LP3 menu] [LP3 captura]` |
+| Missing files | one line per try | one line per try | 39 `[NtCreateFile] FAILED` lines + 4 `UPDATE:\` lines in a 5-second console log | `[LP3 io]`: one line per folder at most every 2 s, with the counts and the first names; `UPDATE:\` logged once, then counted |
+| Boot / state | `[B3 fase] N` (the game's phase byte, read from guest memory) | `[XMOW mapa]` (the level) | none | `[LP3 fase]`: milestones once each (launch, main thread, language, GPU call, audio client, first file, cooked package, first Bink movie, end of run); the game's own state byte is not known yet |
+| Movies | - | - | one `[io]` line per read over 8 ms | `[LP3 video]`: each Bink file opened, and its reads / MB so far |
+| Heartbeat | frame-time lines (`[B3 velocidade]`) | `[xmow perf]`, `[xmow hitch]` | none (a quiet log could be a hang or a dead process) | `[LP3 estado]` every 10 s (first 5 min, then every minute): uptime, files opened / not found, seconds without file activity, last milestone |
+| Capture chord | L3 + R3 (read at each swap) | L3 + R3 (read at each swap) | none | L3 + R3 read by the SDK's pad driver (there is no swap yet) |
+| Capture folder | `b3_deko_diag/entradas/*.bin` (draw inputs), `b3_deko_diag/quadros/swap_N_tick/NN_cena_draw_NNN_*.bmp` (+ `_alfa.bmp`) | `xmow_diag/quadros`, plus `capturas/cap_NNN.bmp`, `volcado_NN/` (render targets), `shaders_dump/*.bin` | none (`capturas/` of the base: PNG every N s, off) | `lp3_diag/registros/captura_NNN/`: `log_recente.txt` (last 2000 log lines), `io.txt` (folder table, movies, milestones), `estado.txt` (renderer state, last milestone, every guest thread's r1 and call chain); `lp3_diag/quadros/` is reserved for the frames |
+| What the capture logs | `[B3 Deko captura] quadro=... gatilho=controle desenhos_3d=...` | `[XMOW captura] pedido L3+R3: quadro=... destino=xmow_diag/quadros` | - | `[LP3 menu] chord L3 + R3 detected`, `[LP3 captura] request (...)`, `done: ...` |
+| Menu chords | `+` and `-` quick menu, `L + R + Right` advanced | same ("[xmow menu] installed: + and - quick menu, L + R + Right advanced settings") | `A+B+X+Y+L+R` (the base's, log line "game menu buttons: A+B+X+Y+L+R") | `+` and `-` (input_menu_combo = PLUS+MINUS), `L + R + Right`, L3 + R3; each logs `[LP3 menu] chord ... detected` |
+
+Differences kept on purpose: the file names inside `logs/rex/` stay English (rex_profile.log, not rex_perfil.log) because they come from
+the base's SDK, and the port's log lines are English (the user's rule). `registros` and `quadros` are the B3 / XMOW folder names.
+
+### What was implemented (no renderer needed)
+
+- `sdk/include/rex/diag/lp3_diag.h` (new, header only; the state lives in `xboxkrnl_io.cpp` because on the PC the kernel is in
+  rexruntime.dll): the `[LP3 io]`, `[LP3 video]`, `[LP3 fase]` tables. Called from `NtCreateFile` / `NtReadFile` (xboxkrnl_io.cpp),
+  `VirtualFileSystem::ResolvePath` (the unmounted `UPDATE:\` device), the language call (xam_user.cpp), the first Vd* call
+  (xboxkrnl_video.cpp) and the first audio client (audio_system.cpp). Not-found statuses (0xC000000F, 0xC0000034, 0xC000003A) are summed up instead of one line each.
+- `app/src/lp3_diag.h` (new, header only, included by renut_app.h; no CMakeLists.txt change, so no code generation): `[LP3 session]`,
+  `[LP3 build]`, the in-memory copy of the log, the capture, the chord hook, the `[LP3 estado]` heartbeat thread, cvar `lp3_diag_after_s`
+  (capture N seconds after the start, no pad needed: for the bench).
+- `app/src/renut_app.h`: OnPostInitLogging (session lines), OnPreLaunchModule / OnPostLaunchModule / OnGuestThreadExit (milestones),
+  OnPostSetup (starts the hook and the heartbeat), OnShutdown (flush + last milestone).
+- Log file prefix `lp3_`: `RexAppLogName()` (app/src/build_stamp.cpp) read by sdk/src/ui/rex_app.cpp; the app's name stays "renut" (saves folder, toml).
+- `app/katamari_switch_defaults.toml`: `log_level = "info"`, `log_file_writer = true`, `input_menu_combo = "PLUS+MINUS"`. A release build sets the log back to off.
+- `sdk/src/input/switch/switch_input_driver.cpp` and its header: default `input_menu_combo` PLUS+MINUS (the two buttons are kept from the
+  game once both are down); `SetChordHook`: the pad driver tells the app on the UI thread when `+ -`, `L + R + Right` (the SDK's own F4
+  settings overlay also opens) or `L3 + R3` is pressed. The game menu (blur-nx's, F8) keeps its row for the chord (first choice `(+)+(-)`).
+- PC bench link fix found on the way: `rex::thread::Fiber::Current()` read a thread_local that rexruntime.dll does not export
+  (guest_fibers.cpp failed to link since the fibers commit); out of line on Windows (fiber.h, fiber_win32.cpp). This header is in the
+  generated code's PCH: the PC build recompiled everything once (about 5 minutes here, no code generation).
+- `tools/run_pc.ps1` moves a run's `lp3_diag\` into `out\pc_runs\<name>\`.
+
+### Left for when the renderer exists
+
+- The menu drawn (quick menu with `+ -`, advanced with `L + R + Right`); the chords already log `[LP3 menu] ... the menu is not drawn: this build has no renderer`.
+- Frames in the capture: `lp3_diag/quadros/swap_N_tick/` as B3 and XMOW have (scene images and `_alfa`, draw inputs in `entradas/`, shader dumps);
+  the capture's `estado.txt` already says "frames: none, no renderer" and names the place.
+- Markers that need the renderer or game addresses: `[LP3 fase] N` with the game's own phase byte, `[LP3 velocidade]` / `[LP3 limite fps]`
+  (GAME TIME), `[LP3 gpu boost]`, `[LP3 res]` / `[LP3 escala]`, `[LP3 perfil]` (profiles of the menu).
+- Host thread dump on L3 + R3: with `banjo_stall_watch_seconds = 5` in lp3.toml the capture also asks the stall watchdog for its on-demand
+  dump (file `logs/rex/stall_dump`, answer in rex_profile.log). It is off by default (the watchdog is off in the built-in config); decide
+  with the first test of this logging.
+
+### Bench evidence (RENUT=OFF PC build, `tools\run_pc.ps1 -Name diag3` and `diag4`, out\pc_runs\)
+
+- Same boot as the console's first test: 0 `[NtCreateFile] FAILED` lines against 39 in the console log's first 5 s, 7 `[LP3 io]` lines.
+- Movies: StartupCapcomSpark.bik (3.25 MB in one read), StartupUnreal.bik (173 reads, 5.40 MB), AutoSave.bik, LoadingMovie.bik.
+- Folders with misses: `D:\LostPlanetGame\Movies` (9: the `_LOC`, `.wmv` and `.xxx` variants), `D:\LostPlanetGame\MoviesXbox360` (15),
+  `D:\Binaries` (EpicInternal.txt), `UPDATE:\` (2 tries).
+- Capture at 22 to 25 s: `captura_001/` with the three files; `estado.txt` lists the guest threads (names empty and chains of BEBEBEBE on the bench: fresh stacks).
+- Default log name checked by a run without `--log_file`: `app/out/pc/logs/lp3_001.log`.
+- Compiled for the Switch (objects only, no NRO): switch_input_driver.cpp, rex_app.cpp, build_stamp.cpp, main.cpp (warnings of the generated header only).
+- Not tested on a console: the chords (the pad driver is Switch only), the capture on the SD card, the `lp3_` log prefix on the Switch.
