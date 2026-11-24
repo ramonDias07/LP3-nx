@@ -59,7 +59,13 @@ struct Fiber {
   void Destroy();
 
   /// Returns the fiber currently executing on this thread, or nullptr.
+#if REX_PLATFORM_WIN32
+  // lp3-nx (2026-11-24): out of line on Windows: the thread_local below is data of rexruntime.dll, which the DLL does not
+  // export, so the app's inline read of it failed to link (the PC bench's guest_fibers.cpp).
+  static Fiber* Current();
+#else
   static Fiber* Current() { return tls_current_; }
+#endif
 
  private:
   static thread_local Fiber* tls_current_;

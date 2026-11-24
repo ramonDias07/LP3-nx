@@ -20,6 +20,10 @@ namespace rex::thread {
 
 thread_local Fiber* Fiber::tls_current_ = nullptr;
 
+Fiber* Fiber::Current() {
+  return tls_current_;
+}
+
 Fiber* Fiber::ConvertCurrentThread() {
   auto* f = new Fiber();
   f->handle_ = ::ConvertThreadToFiber(nullptr);
