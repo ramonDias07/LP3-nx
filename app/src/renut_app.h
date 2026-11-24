@@ -20,7 +20,8 @@
 #include "renut_engine/dlc_install.h"
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
-#include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
+#include "game_menu.h"  // blur-nx (2026-11-18): the game menu (+ and -, F8; the base had A+B+X+Y+L+R)
+#include "lp3_diag.h"   // lp3-nx (2026-11-24): [LP3 ...] log lines and the L3 + R3 capture (lp3_diag/)
 #include "me/me_native_system.h"
 // banjo-nx (2026-10-16): Renut's Direct3D-level renderer, the boot choice banjo_renderer = "renut"
 // (app/src/renut_engine/gpu, tools/renut_gpu_import.py, docs/renut-renderer-port.md).
@@ -220,8 +221,31 @@ public:
     void StartRenutRenderer() {}
 #endif
 
+    // lp3-nx (2026-11-24): the first lines of the log, [LP3 session] and [LP3 build] (port 193's build stamp ties the log
+    // to its NRO), and the in-memory copy of the log that the L3 + R3 capture writes out.
+    void OnPostInitLogging() override {
+        lp3::diag::LogSession(config_path(), game_data_root(), &RenderedByRenut);
+    }
+    static bool RenderedByRenut() {
+#if BANJO_RENUT_RENDERER
+        return banjo::renut_gpu::Active();
+#else
+        return false;
+#endif
+    }
+    // The guest's own start: milestones for [LP3 fase] (the others come from the kernel: lp3_diag.h in the SDK).
+    void OnPreLaunchModule() override { rex::lp3diag::Phase("launch", "the game's module is about to start"); }
+    void OnPostLaunchModule(rex::system::XThread* thread) override {
+        (void)thread;
+        rex::lp3diag::Phase("main-thread", "the guest's main thread was created");
+    }
+    void OnGuestThreadExit(rex::system::XThread* thread) override {
+        (void)thread;
+        REXLOG_INFO("[LP3 fase] {:.1f} s the guest's main thread ended", rex::lp3diag::UptimeS());
+    }
+
     void OnPostSetup() override {
-        REXLOG_INFO("[build] {}", RexAppBuildStamp());  // port 193 (TFU-nx's): ties this log to its build
+        lp3::diag::Start();  // the chords (+ -, L R Right, L3 R3) tell the app; PC: lp3_diag_after_s
         // blur-nx (2026-11-17, #220; renut-ultimate port 151): the small-block arena, blur_small_alloc_mb (32 MB by
         // default, Blur's size; 0 in a game's toml turns it off). Before the DLC install, as Blur has it.
         blur::small_alloc::Enable();
@@ -262,6 +286,7 @@ public:
     }
 
     void OnShutdown() override {
+        lp3::diag::Stop();
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();
 #endif

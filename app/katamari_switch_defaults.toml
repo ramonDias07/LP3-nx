@@ -10,8 +10,14 @@ readback_memexport = false
 readback_memexport_fast = false
 disable_msaa = false
 banjo_shader_misses = ""
-log_level = "off"
-log_file_writer = false
+# lp3-nx (2026-11-24): while the port is in development the log is ON in the NRO (info level, written through the log
+# writer thread) with no lp3.toml needed: logs/lp3_NNN.log, with the [LP3 ...] lines (src/lp3_diag.h). A release build
+# sets log_level = "off" and log_file_writer = false again (the base's values).
+log_level = "info"
+log_file_writer = true
+# The port menu model's chord for the quick menu: + and - together (L + R + Right is the advanced settings, L3 + R3 the
+# diagnostic capture; those two are fixed in the SDK's input driver).
+input_menu_combo = "PLUS+MINUS"
 switch_software_keyboard = true
 banjo_show_profiler = false
 banjo_show_fps = false

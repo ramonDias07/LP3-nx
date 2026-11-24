@@ -38,4 +38,11 @@ Get-ChildItem $dir -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object 
     Move-Item -Destination $logs -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $dir "capturas") -Filter "*.png" -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -gt $p.StartTime } | Move-Item -Destination $logs -Force -ErrorAction SilentlyContinue
+# lp3-nx (2026-11-24): the diagnostic captures of this run (lp3_diag\, the L3 + R3 / lp3_diag_after_s capture) go with it.
+$diag = Join-Path $dir "lp3_diag"
+if (Test-Path $diag) {
+    $dest = Join-Path $logs "lp3_diag"
+    Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+    Move-Item $diag $dest -Force -ErrorAction SilentlyContinue
+}
 if (Test-Path $log) { Get-Content $log -Tail 25 }

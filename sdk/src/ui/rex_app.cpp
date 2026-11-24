@@ -43,6 +43,16 @@
 #include <rex/ui/keybinds.h>
 #include <rex/version.h>
 
+// lp3-nx (2026-11-24): the log file prefix, defined by the app (app/src/build_stamp.cpp). On the Switch a weak default
+// (none: the app's name) stands in for an app that has none; the PC build (COFF) has no weak definitions to override.
+#if REX_PLATFORM_SWITCH
+extern "C" __attribute__((weak)) const char* RexAppLogName(void) {
+  return nullptr;
+}
+#else
+extern "C" const char* RexAppLogName(void);
+#endif
+
 #if REX_PLATFORM_SWITCH
 #include <cstdio>
 #include <rex/ui/switch_imgui_input.h>
@@ -233,7 +243,10 @@ bool ReXApp::SetupEnvironment() {
   auto log_config = rex::BuildLogConfig(log_file_cvar.empty() ? nullptr : log_file_cvar.c_str(),
                                         log_level_str, category_levels);
   if (log_file_cvar.empty()) {
-    log_config.app_name = std::string(GetName());
+    // lp3-nx (2026-11-24): the log files' name (lp3_001.log, as xmow_001.log and budokai3_001.log in the other ports)
+    // may differ from the app's name (which also names the saves folder and the toml): the app's RexAppLogName.
+    const char* const log_name = RexAppLogName();
+    log_config.app_name = (log_name && log_name[0]) ? std::string(log_name) : std::string(GetName());
     log_config.log_dir = (exe_dir / "logs").string();
   }
 
