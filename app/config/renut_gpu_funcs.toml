@@ -305,6 +305,7 @@
 "0x823DC870" = {}  # D3DDevice_CreateVertexDeclaration
 "0x823DCA18" = {}  # D3DDevice_GetDeviceCaps
 "0x823DCA30" = {}  # D3DDevice_GetDisplayMode
+"0x823DD178" = {}  # D3DQuery_GetData
 "0x823E0460" = {}  # D3DDevice_Clear
 "0x823E0520" = {}  # D3DDevice_ClearF
 "0x823E0990" = {}  # D3D_SynchronizeToPresentationInterval
@@ -316,7 +317,7 @@
 "0x823E2B38" = {}  # D3DDevice_DrawVertices
 "0x823E2F50" = {}  # D3DDevice_DrawIndexedVertices
 "0x823E3FA0" = {}  # D3DDevice_Resolve
-"0x823E73D0" = {}  # D3DVertexShader_Bind (five-argument form)
+"0x823E73D0" = {}  # D3DVertexShader_Bind
 "0x823EA710" = {}  # D3D_InitializeApiState
 "0x823EA9F0" = {}  # D3D_InitializePresentationParameters
 "0x823EB230" = {}  # D3D_XenonGpu_Initialize

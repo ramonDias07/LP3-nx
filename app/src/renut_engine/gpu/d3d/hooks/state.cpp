@@ -340,8 +340,15 @@ bool AnswerOcclusionQuery(u32 query) {
   if (!banjo::renut_gpu::OcclusionQueriesOn())
     return false;
   u8 *q = GuestPtr<u8>(query);
-  if (!q || QueryBe(q + 4) != 9 || !(q[20] & 0x40))
+  if (!q || QueryBe(q + 4) != 9 || !(q[20] & 0x40)) {
+    // lp3-nx (2026-11-24): a query GetData finds in another state is left to the game's own GetData; the first few are
+    // logged so a game stuck polling one (test 4 of Lost Planet 3 spun on one) shows which.
+    static uint32_t skipped = 0;
+    if (q && skipped++ < 8)
+      RGPU_INFO("[renut] GetData on query {:08X} not answered: type {}, state byte {:02X}, fence {:08X}", query,
+                QueryBe(q + 4), q[20], QueryBe(q + 24));
     return false;
+  }
   const u32 blocks = std::min<u32>(QueryBe(q + 148), 30);
   bool answered = false;
   for (u32 i = 0; i < blocks; ++i) {
@@ -643,3 +650,8 @@ BANJO_RENUT_HOOK(sub_823D5F08, GetSamplerStateHook<16>);  // D3DDevice_GetSample
 BANJO_RENUT_HOOK(sub_823D5F60, GetSamplerStateHook<17>);  // D3DDevice_GetSamplerState_VGradientExpBias  // katamari-nx: N&B sub_82636D70, sampler state 17 getter (state tables, this game index 17)  // lp3-nx: Katamari sub_824DDE10, sampler state 17 GETTER (state table of the image)
 BANJO_RENUT_HOOK(sub_823D5FB8, GetSamplerStateHook<18>);  // D3DDevice_GetSamplerState_WhiteBorderColorW  // katamari-nx: N&B sub_82636DC8, sampler state 18 getter (state tables, this game index 18)  // lp3-nx: Katamari sub_824DDE68, sampler state 18 GETTER (state table of the image)
 BANJO_RENUT_HOOK(sub_823D6018, GetSamplerStateHook<19>);  // D3DDevice_GetSamplerState_PointBorderEnable  // katamari-nx: N&B sub_82636E28, sampler state 19 getter (state tables, this game index 19)  // lp3-nx: Katamari sub_824DDEC8, sampler state 19 GETTER (state table of the image)
+// lp3-nx (2026-11-24, test 4's hang): Lost Planet 3's D3DQuery_GetData, XDK 2.0.21250 (same object as blur-nx's 11164: type 9
+// at +4, issued bit 0x40 of the byte at +20, fence at +24, block pointers from +28, their number at +148, the block address
+// formed as QueryBlockPhysical does). Its caller sub_82C0F760 polls it with flags 1 until it returns 0, a busy loop on a
+// render thread: the occlusion counts never come under Renut, so the loop never ended (see docs/lp3-notes.md).
+RENUT_D3DQUERY_GETDATA_HOOK(sub_823DD178);  // D3DQuery_GetData  // lp3-nx: blur-nx's sub_8224CD70 at XDK 21250

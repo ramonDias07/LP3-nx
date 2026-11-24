@@ -12,7 +12,7 @@ import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, 'app', 'src', 'renut_engine', 'gpu', 'd3d', 'hooks')
-LINE = re.compile(r'^\s*BANJO_RENUT_(HOOK|HOOK_SHARED|HOOK_RAW|HOOK_RAW_SHARED)\(sub_([0-9A-F]{8})([,)])(.*)$')
+LINE = re.compile(r'^\s*(?:BANJO_RENUT_(HOOK|HOOK_SHARED|HOOK_RAW|HOOK_RAW_SHARED)|RENUT_(D3DQUERY_GETDATA_HOOK))\(sub_([0-9A-F]{8})([,)])(.*)$')
 NAME = re.compile(r'//\s*([A-Za-z_][\w]*)\s*(?://|$)')
 
 
@@ -26,8 +26,8 @@ def main():
             m = LINE.match(line)
             if not m:
                 continue
-            what = m.group(4).split('//')[1].strip() if '//' in m.group(4) else ''
-            rows[m.group(2)] = what
+            what = m.group(5).split('//')[1].strip() if "//" in m.group(5) else ''
+            rows[m.group(3)] = what
     out = ['# lp3-nx (2026-11-24): the Direct3D functions Renut hooks in Lost Planet 3 (XDK 2.0.21250), made by',
            '# tools/renut_gpu_funcs_lp3.py from the hook lines; evidence per address in tools/renut_hook_map_lp3.txt.',
            '# Excluded from direct_calls.py / inline_leaves.py / flush_mode_flow.py (a hooked function is called through its weak entry).',

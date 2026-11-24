@@ -363,3 +363,69 @@ tools/renut_early_alpha.py, the translation with BANJO_HLSL_OVERRIDE and BANJO_D
 deko3d_glsl_opt.py, deko3d_shader_package.py (-> app/out/renut_switch/deko3d_glsl_switch.cpp) and
 renut_switch_shader_cache.py (-> shader_cache_switch.cpp). One shader failed to translate: vs_0ff548d34e454b3d
 (dxc: "partial explicit stage input location assignment via vk::location(X) unsupported").
+
+## Test 4's hang: a busy loop on D3DQuery_GetData (step 2.3, 2026-11-24)
+
+Test 4 (renut-wip 80c385a8 minus the query hook, console): logos, auto-save notice, a loading screen with the icon, then a black frozen
+picture for ever; the + and - menu still opened (so the process and the UI thread were alive), no crash.
+
+- **What the logs say.** rex_profile.log, per-thread CPU of each 10 s window after the loading screen: window 2 (7 fps) two threads
+  at 54.7 % (the unnamed `XThreadFD9BB520`, priority 0x3B, and `AK::EventManager`), window 3 and 4 (0 fps, 220 % in all): the same two
+  threads at 100.0 % each, no yields, and "Main XThread" at 0.0 % (parked in a wait). So a guest thread spins at full speed while the
+  game thread waits for it. The renderer is not stuck: the last renut line is frame 452 at uptime ~25 s (the first 3D scene's targets:
+  1280x720 D24FS8 depth, 2_10_10_10 targets, the first depth resolve read), then nothing more is asked of it (no swap, no draw).
+  After ~21 s no file is opened or missed any more (the loading script is not loading), XMA keeps kicking (1850 per 10 s, 0 contexts
+  decoded: silence, not the cause).
+- **Why the stall dump did not say.** The guest thread chains of the L3 + R3 captures (`estado.txt`) are the r1 back chain only: the
+  recompiled code does not keep a PowerPC link register on the guest stack, so the list is r1 values and `00000000` / BEBEBEBE
+  (the stack fill), never a return address. No dump of the guest waits ran (banjo_stall_watch_seconds was 0). Making the thread
+  dump print real return addresses is not possible without changing the generated code (the LR never reaches the stack); the
+  stall watchdog's wait list (what each blocked guest thread waits on and for how long) is the answer on the console, now on, below.
+- **The loop (static analysis, tools/ppc_show.py and the generated code).** `sub_82C0F760` (the game's wait for a query, in
+  renut_recomp.256.cpp) is
+  `do { r = D3DQuery_GetData(query, buffer, 4, flags = 1 /* flush */); } while (r != 0);`, and adds the elapsed ticks to a global
+  (a running total at guest 0x8374AD90). `D3DQuery_GetData` is the image's `sub_823DD178` (the "A game that links
+  queries" line of the D3D section above): type 9 (occlusion) at +4, the issued bit 0x40 of the byte at +20 (else 0x8876086A), the
+  fence at +24 compared with the device's completed-fence word (+11024 / +11036), up to 30 block pointers from +28 (count at +148),
+  each block's address formed as `(p & 0x1FFFFFFF) + (((p >> 20) + 0x200) & 0x1000)` through the 0xC0000000 view (the same
+  formula as `native::QueryBlockPhysical`), and the 0xFFFFFEED "not written yet" test on the counts. Under Renut no GPU packet runs,
+  so the ZPASS counts never replace the sentinel and the function says "pending" for ever. This is exactly what blur-nx's port 76
+  (key 213, `blur_renut_occlusion_queries`) fixed for its XDK 11164 image: its `D3DQuery_GetData` (sub_8224CD70) has the same layout
+  word for word. UE3's occlusion queries start with the first 3D scene, which is where the picture froze (frame 452).
+  The second spinning thread (`AK::EventManager`) is explained by the first: Wwise's event manager busy-waits on the game thread,
+  which is parked in its wait for the render thread (a UE3 render fence); unproven, the next run shows it.
+- **Fix.** `RENUT_D3DQUERY_GETDATA_HOOK(sub_823DD178)` at the end of d3d/hooks/state.cpp (the base's macro: answers the issued
+  occlusion query as the reference's GPU does, 1000 samples passed, clears the fence word, then runs the game's own GetData).
+  `app/config/renut_gpu_funcs.toml` lists 0x823DD178 (tools/renut_gpu_funcs_lp3.py now also reads that macro's lines; before it
+  would have dropped the entry). The two direct calls to it in the generated code (renut_recomp.256.cpp, the two `bl 0x823dd178` of sub_82C0F760, from
+  `__imp__sub_823DD178` to `sub_823DD178`, the same hand edit as test 3's bind) go through the hook; a full post_codegen gives the
+  same call because the address is in renut_gpu_funcs.toml (direct_calls.py reads it). The stamp and the manifest were not touched.
+  A query GetData finds in another state (not type 9, not issued) is logged (first 8) as "GetData on query ... not answered".
+- **Confidence.** High that this is a hang of the game and the one seen in the profile (a 100 % thread spinning, the game thread
+  parked, the loop found in the code at the point the 3D scene starts, and the same cause and cure at the reference port). Not
+  proven by a run: the PC bench with Renut was not used (the earlier try, build_pc_renut3.log, ended in a failed code generation; a
+  new tree regenerates the code, 45 to 60 minutes and the hand edits above at risk). If the next run still freezes, the stall
+  watchdog's dump names the waits.
+- **Diagnostics added for the next run.** `banjo_stall_watch_seconds = 10` in the built-in defaults (katamari_switch_defaults.toml):
+  10 s without a game frame writes every thread's state and the guest waits (object, owner, how long, set since?) to
+  logs/rex/banjo_profiler.log (the L3 + R3 capture also asks for it). `[renut] occlusion query ... answered` (first 4) and
+  `GetData on query ... not answered` (first 8) lines in the log. Unhooked D3D functions the game still reaches are not logged:
+  the 39 left are listed in tools/renut_hook_map_lp3.txt; the guest reaches them as plain guest code, which cannot be counted
+  from the hooks. Next candidates if it freezes again at the same place: BeginTiling / EndTiling (UE3 tiles at 720p with MSAA),
+  D3DDevice_SetPredication, the rest of the query functions (Issue itself runs as guest code: it writes the sentinel through the ring
+  pointer Renut's BeginRingBig hook gives, which is harmless).
+
+### Shaders of test 4 in the package
+
+Nine new captures (ps_218643b3771b0a1d, ps_40f80a8f5db94570, ps_8438d9b40e5be550, ps_e2a0810aed3db770, vs_269e4f76a4c74e0d,
+vs_3cf1761a54b7348a, vs_6665e2686fe66e3f, vs_707a67423b1c5028, vs_b2d63ef22740a884) were copied (the capture folder kept) into
+out/renut_shader_dump (255 files); the tenth, vs_0ff548d34e454b3d, was already there and had failed in test 3's package too.
+**vs_0ff548d34e454b3d**: dxc's "partial explicit stage input location assignment via vk::location(X) unsupported" came from the
+shader's inputs Position 0 to 7 (eight stream copies: decoded from the container's vertex element table, flags 0x102A1111): the
+RENUT_VERTEX_INPUT_LOCATIONS table (XenosRecomp/shader_common.h, shared by the translator and vertex_format.cpp's input layout) had
+Position 0 to 4 only, so Position 5, 6, 7 got no `[[vk::location]]` while the others had. Rows added: Position 5, 6, 7 at locations
+29, 30, 31 (the host layout fills every row with a zero stream, now 32 elements; the deko3d package renumbers a shader's inputs to
+uam's 16 as before). XenosRecomp was rebuilt (app/out/pc-renut/xenos_recomp/build), the steps of tools/switch_shaders.ps1 were run by
+hand as in test 3 (early alpha pass 1, renut_early_alpha.py, the translation with BANJO_HLSL_OVERRIDE and BANJO_DEKO3D_SPIRV_DIR,
+deko3d_shaders.py, deko3d_glsl_opt.py, deko3d_shader_package.py, renut_switch_shader_cache.py).
+The package: 255 of 255 shaders translated and compiled by uam (47 vertex, 208 pixel; 0 failed, test 3's was 245 of 246), deko3d_glsl.bin 768 KB, SPIR-V cache 427 KB (renut_switch_shader_cache.py read out/deko3d_shaders/shader_cache_deko3d.cpp copied into out/lp3_pc_cache/renut_gpu/shader_cache.cpp, as in test 3).

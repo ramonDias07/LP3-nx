@@ -21,7 +21,10 @@ input_menu_combo = "PLUS+MINUS"
 switch_software_keyboard = true
 banjo_show_profiler = false
 banjo_show_fps = false
-banjo_stall_watch_seconds = 0
+# lp3-nx (2026-11-24, test 5): while the port is in development the stall watchdog is ON: 10 s without a game frame writes
+# every thread's state and the guest waits (what each blocked thread waits on, for how long) to logs/rex/banjo_profiler.log.
+# A release build sets it back to 0.
+banjo_stall_watch_seconds = 10
 switch_profile_stacks = false
 banjo_cpu_profiler = false
 banjo_cpu_enhancements = true
