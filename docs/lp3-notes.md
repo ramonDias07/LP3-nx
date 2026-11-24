@@ -210,3 +210,15 @@ the first 15 s), the menu. Fiber details found on the way:
   that starts at zero (non_volatile_as_local), so the start stub's calls are made by the hook (0x83300CF8 with r3 = r31).
 - Other functions read from `ctx` registers only when listed with share_registers; none else was needed so far.
 - Pending: Switch implementation of the fibers (no host fibers in libnx).
+
+## Switch boot-test build (2026-11-24)
+
+- guest_fibers.cpp now goes through rex::thread::Fiber (sdk/include/rex/thread/fiber.h): Windows fibers on the PC bench, and on the
+  Switch the SDK's aarch64 switch (sdk/src/core/fiber_switch.cpp: x19-x30, sp, d8-d15 saved in assembly, one 4 MiB host stack per guest
+  fiber). Same behaviour as the bench: r1 stored at ctx+48 on the way out, r3 = r31 for the start stub 0x8330FE20. NOT yet run on a console.
+- Renderer: none in this build (BANJO_RENUT_RENDERER=OFF; the D3D hooks are still the Katamari ones, off). The Switch configure needed
+  `TARGET banjo_renut_gpu` guards in app/CMakeLists.txt. The game's GPU is whatever the SDK has without Renut: expect no correct picture.
+- New cache option BANJO_SWITCH_RECOMP_OLEVEL (empty = unchanged): the 300 generated sources at -O3 take hours with 10-12 jobs; -O1 took
+  about 1 hour. The test NRO is built with -DBANJO_SWITCH_RECOMP_OLEVEL=1 -DBANJO_RENUT_RENDERER=OFF
+  (CMAKE_EXTRA="..." tools\build_switch.bat; app/out/switch/renut.nro, 86.7 MB). It is slower than the real build; not for measuring.
+- Logs are off in the built-in defaults (log_level = "off"); for the test put `log_level = "info"` and `log_file_writer = true` in lp3.toml.

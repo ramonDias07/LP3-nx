@@ -158,6 +158,13 @@ include(generated/rexglue.cmake)
 # fnxf_xiii: 81 minutes at -O2). Appended to the generated sources' options, so it comes after their -O level and
 # wins. Without the precompiled header: GCC does not use a PCH made with optimisation in an -O0 file ("__OPTIMIZE__ not
 # defined"); renut_init.h includes renut_pch.h itself. LTO keeps each function's own level. OFF: as before.
+# lp3-nx (2026-11-24): a quick test build of the Switch NRO. The 300 generated recompiled sources take about 3 minutes each at -O3 (10 jobs:
+# hours); BANJO_SWITCH_RECOMP_OLEVEL=1 (or 0) compiles them at that level instead (appended after -O3, so it wins). Empty (default) = unchanged.
+set(BANJO_SWITCH_RECOMP_OLEVEL "" CACHE STRING "Switch: optimisation level of the generated recompiled sources, empty = the build default")
+if(REXGLUE_PLATFORM_SWITCH AND NOT "${BANJO_SWITCH_RECOMP_OLEVEL}" STREQUAL "")
+    file(GLOB _lp3_recomp_srcs "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_recomp.*.cpp")
+    set_property(SOURCE ${_lp3_recomp_srcs} APPEND PROPERTY COMPILE_OPTIONS -O${BANJO_SWITCH_RECOMP_OLEVEL})
+endif()
 option(BANJO_REGISTER_O0 "Switch: the function registration file at -O0, without the PCH (build time)" ON)
 if(BANJO_REGISTER_O0 AND REXGLUE_PLATFORM_SWITCH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp")
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -O0)
@@ -1019,12 +1026,12 @@ if(WIN32)
     target_link_options(renut PRIVATE "LINKER:/DEBUG:FULL")
 endif()
 
-if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_DIAG_CENSUS)  # banjo-nx (2026-11-20), see the option above
+if(REXGLUE_PLATFORM_SWITCH AND TARGET banjo_renut_gpu AND NOT BANJO_SWITCH_DIAG_CENSUS)  # banjo-nx (2026-11-20), see the option above
     target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_DIAG_CENSUS_OFF)
     target_compile_definitions(renut PRIVATE RENUT_DIAG_CENSUS_OFF)
 endif()
 
-if(REXGLUE_PLATFORM_SWITCH AND BANJO_SWITCH_RENUT_DEBUG_INFO)
+if(REXGLUE_PLATFORM_SWITCH AND TARGET banjo_renut_gpu AND BANJO_SWITCH_RENUT_DEBUG_INFO)
     target_compile_options(banjo_renut_gpu PRIVATE -g)
     target_compile_options(plume PRIVATE -g)
     target_link_options(renut PRIVATE -g)  # LTO: the link writes the late debug info of the units compiled with -g

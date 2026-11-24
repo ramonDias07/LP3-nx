@@ -12,8 +12,9 @@
 // A guest context that was never switched out is a new fiber: its host fiber starts by calling the function at
 // the context's saved lr, with r1 and the non-volatile registers the context holds.
 //
-// Windows only (host fibers). The Switch build has no fibers in libnx: it needs a context switch of its own
-// (docs/lp3-notes.md, pending).
+// Both platforms go through rex::thread::Fiber (sdk/include/rex/thread/fiber.h): Windows fibers on the PC bench, and on
+// the Switch (libnx has no fibers, devkitA64 no ucontext) the SDK's own aarch64 switch (sdk/src/core/fiber_switch.cpp:
+// x19-x30, sp and d8-d15 saved in assembly, one host stack per fiber).
 #include "renut_pch.h"
 
 #include <cstdint>
@@ -25,15 +26,10 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
+#include <chrono>
+#include <thread>
+
+#include <rex/thread/fiber.h>
 
 // The generated code calls sub_8330FE30 (not __imp__): this source names it, so tools/direct_calls.py leaves it weak
 // and this hook replaces it. __imp__sub_8330FE30 is the original body, not used.
@@ -43,6 +39,7 @@ namespace {
 
 constexpr uint32_t kThreadFiberOffset = 356;  // *(thread + 356): the current fiber context
 constexpr uint32_t kThreadOffsetInPcr = 256;  // *(r13 + 256): the thread object
+constexpr size_t kFiberStackBytes = 4u << 20;  // the host stack of a guest fiber (recompiled calls nest on it)
 
 inline uint32_t LoadU32(uint8_t* base, uint32_t ea) {
   uint32_t v;
@@ -63,10 +60,8 @@ inline void StoreU64(uint8_t* base, uint32_t ea, uint64_t v) {
   std::memcpy(base + ea, &v, 8);
 }
 
-#if defined(_WIN32)
-
 struct Fiber {
-  void* host = nullptr;
+  rex::thread::Fiber* host = nullptr;
   std::unique_ptr<PPCContext> saved;  // the thread's registers while this fiber is switched out
   bool started = false;
 };
@@ -92,7 +87,7 @@ void LoadGuestContext(PPCContext& ctx, uint8_t* base, uint32_t guest_ctx, uint32
   __imp__KeSetCurrentStackPointers(ctx, base);
 }
 
-void __stdcall FiberStart(void* param) {
+void FiberStart(void* param) {
   std::unique_ptr<StartInfo> info(static_cast<StartInfo*>(param));
   PPCContext& ctx = *info->ctx;
   uint8_t* base = info->base;
@@ -120,15 +115,12 @@ void __stdcall FiberStart(void* param) {
   }
   REXLOG_ERROR("[fiber] the function of fiber {:08X} (entry {:08X}) returned: nothing to return to", gc, entry);
   for (;;)
-    Sleep(1000);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
 }
-
-#endif  // _WIN32
 
 }  // namespace
 
 REX_HOOK_RAW(sub_8330FE30) {
-#if defined(_WIN32)
   const uint32_t pcr = ctx.r13.u32;
   const uint32_t thread = LoadU32(base, pcr + kThreadOffsetInPcr);
   const uint32_t cur = LoadU32(base, thread + kThreadFiberOffset);
@@ -143,15 +135,15 @@ REX_HOOK_RAW(sub_8330FE30) {
   bool fresh = false;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!IsThreadAFiber())
-      ConvertThreadToFiber(nullptr);
+    if (!rex::thread::Fiber::Current())
+      rex::thread::Fiber::ConvertCurrentThread();
     auto& f = g_fibers[cur];
     if (!f) {
       f = new Fiber();
       f->started = true;
     }
     from = f;
-    from->host = GetCurrentFiber();
+    from->host = rex::thread::Fiber::Current();
     StoreU64(base, cur + 48, ctx.r1.u64);  // std r1,48(r5): the capture half; the switch back reads it
     from->saved = std::make_unique<PPCContext>();
     std::memcpy(static_cast<void*>(from->saved.get()), static_cast<const void*>(&ctx), sizeof(PPCContext));
@@ -164,24 +156,19 @@ REX_HOOK_RAW(sub_8330FE30) {
     to = t;
     if (fresh) {
       auto* info = new StartInfo{&ctx, base, target, thread};
-      to->host = CreateFiber(8u << 20, FiberStart, info);
+      to->host = rex::thread::Fiber::Create(kFiberStackBytes, FiberStart, info);
       if (!to->host)
-        REX_FATAL("CreateFiber failed");
+        REX_FATAL("Fiber::Create failed");
     }
     if (++g_switches <= 20 || (g_switches % 10000) == 0)
       REXLOG_INFO("[fiber] switch {}: {:08X} -> {:08X}{}", g_switches, cur, target, fresh ? " (new)" : "");
   }
 
   StoreU32(base, thread + kThreadFiberOffset, target);  // stw r3,356(r4)
-  SwitchToFiber(to->host);
+  rex::thread::Fiber::SwitchTo(to->host);
 
   // Back on this fiber: someone switched to `cur`. Its registers as they were at the switch.
   PPCContext* mine = from->saved.get();
   std::memcpy(static_cast<void*>(&ctx), static_cast<const void*>(mine), sizeof(PPCContext));
   LoadGuestContext(ctx, base, cur, thread);
-#else
-  (void)ctx;
-  (void)base;
-  REX_FATAL("XDK fibers (0x8330FE30) need a host context switch: not written for this platform yet");
-#endif
 }
