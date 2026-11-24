@@ -74,7 +74,13 @@
     X(TexCoord,  9, 21) \
     X(TexCoord, 10, 22) \
     RENUT_VERTEX_INPUTS_23_27(X) \
-    X(Tangent,   1, 28)  /* rr6-nx (23 there) */
+    X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
+    /* lp3-nx (2026-11-24): Lost Planet 3's vs_0ff548d34e454b3d reads Position 0 to 7 (eight streams); dxc stopped on the three it had */ \
+    /* no location for ("partial explicit stage input location assignment"). The host layout fills every row's location with a */ \
+    /* zero stream, so these rows add three more; the deko3d GLSL step renumbers a shader's inputs to uam's 16. */ \
+    X(Position,  5, 29) \
+    X(Position,  6, 30) \
+    X(Position,  7, 31)
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)
