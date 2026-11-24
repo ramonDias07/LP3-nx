@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZSTD = r'C:\devkitPro\msys2\usr\bin\zstd.exe'
+ZSTD = os.environ.get('ZSTD_EXE') or r'G:/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/usogeral/compilacao/msys2-portable/msys2/msys64/usr/bin/zstd.exe'  # lp3-nx: usogeral's, nothing on C:
 
 
 def fwd(p):
