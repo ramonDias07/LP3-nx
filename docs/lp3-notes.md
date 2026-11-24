@@ -291,3 +291,37 @@ the base's SDK, and the port's log lines are English (the user's rule). `registr
 - Default log name checked by a run without `--log_file`: `app/out/pc/logs/lp3_001.log`.
 - Compiled for the Switch (objects only, no NRO): switch_input_driver.cpp, rex_app.cpp, build_stamp.cpp, main.cpp (warnings of the generated header only).
 - Not tested on a console: the chords (the pad driver is Switch only), the capture on the SD card, the `lp3_` log prefix on the Switch.
+
+## Renut's Direct3D at Lost Planet 3's addresses (step 2.1, 2026-11-24)
+
+The base's hooks and device offsets were Beautiful Katamari's (XDK 2.0.5632); this game's D3D is D3D9LTCG 2.0.21250, the XDK of
+pacman-nx's title update 3. There is no reference image of a 21250 game here, so pacman-nx's pairing tools (d3d_match, d3d_propagate:
+they need two images) could not run. What was used instead:
+
+- **Anchors read from the image alone** (tools/d3d_anchor.py: functions from app/generated/renut_register.cpp, `bl` callers, imports by
+  name; tools/ppc_show.py: listings with named calls). The import callers place the device functions: VdSwap -> Swap 823E16E0,
+  VdInitializeEngines -> XenonGpu_Initialize 823EB230, VdShutdownEngines -> Uninitialize 823EB518, VdInitializeRingBuffer ->
+  SetRingBufferParameters 823DABA8, VdQueryVideoMode -> InitializePresentationParameters 823EA9F0. The library spans 0x823D0000-0x823F3A88.
+- **The state tables** (records {getter, setter, default}, 12 bytes): render 0x836D2BA8 x101, sampler 0x836D3068 x20 (a run of
+  {code, code, value} records in the data); the only reader is InitializeApiState 823EA710. The hook index of Katamari's table is the row,
+  so all 222 state hooks come from the image (tools/renut_hook_remap_lp3.py). The sizes of the setters and getters equal pacman-nx's
+  gaps byte for byte, which says the library is the same compile.
+- **pacman-nx's hook-to-hook distances** (its hook lines carry `Katamari sub_X` and the update's address) bound each function's size; with
+  the call graph and the registers read they decided the rest. tools/renut_hook_map_lp3.txt has the evidence for each of 95 hooks (and
+  lists the 39 left off with why).
+- **Device offsets**: tools/renut_device_offsets_lp3.py (the table Katamari -> 21250 read from pacman-nx's `katamari-nx / pacman-nx /
+  tu3` notes, 112 values, none mapped two ways) rewrote 148 annotated lines; the unannotated ones of the ultimate base by hand (public
+  fences +0x2B10.., flags +0x2B3C.., creation thread 11016, FVF declaration 0x3118, the unread private words 11008-12223, draw.h's field
+  map as pacman-nx's). The code itself agrees: Swap stores SwapCount at +0x4248, the ring code reads +11024, SetPixelShader stores +13068
+  (0x330C), CreateDevice allocates 24832 / clears 24704 (0x6080), BehaviorFlags at +24392, the XDK build qword is copied to +11008.
+- **Guest data**: format table 0x82337180 (u16[64] found by its bits-per-pixel bytes, one match), caps 0x82337298 (GetDeviceCaps 823DCA18's
+  304-byte copy), build qword 0x836D3228 (0x0002000053024000), VdGlobalDevice record 0x820009F8 (0xFFCAE000), full viewport 0x82337204
+  (SetSurfaceInfo's argument), HiZ owner 0x837AD834 (cleared in Destroy), no-large-pages flag 0x837992FC (XPhysicalAlloc 0x83301578).
+- **LTCG**: the argument registers each hook reads were compared with its handler (listed in the map file). Findings: CreatePixelShader /
+  CreateVertexShader take only the function (no device), SetGammaRamp / SetPWLGamma keep Flags (r4 = 0: the `_flags_hook` handlers),
+  Clear takes Z in f1 and the stencil in r9, ClearF stencil in r8, Resolve is the full public form (r3..r10, f1, stack), LockResource
+  has the Katamari form (type in r4), Lock2DSurface / LockSurface have no unused argument, BeginRingBig / KickOff take the device.
+- **A game that links queries**: 823DD178 is D3DQuery_GetData (type 9 at +4); `RENUT_D3DQUERY_GETDATA_HOOK(sub_823DD178)` is not added yet.
+- post_codegen was run in full again after the hooks moved (app/config/renut_gpu_funcs.toml lists the 317 hooked addresses; direct_calls
+  --check: 0 convertible). The stamp and the manifest were not touched.
+- `KATAMARI_RENUT_HOOKS` (the option keeps its name) is ON by default now: the hooks register at this game's addresses.
