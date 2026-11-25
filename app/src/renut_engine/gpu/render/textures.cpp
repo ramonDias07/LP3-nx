@@ -758,6 +758,22 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
     if (!was_zero)
       ++g_zero_marked;
   }
+  // lp3-nx (2026-11-25, the black 3D/icons): the first cooked DXT uploads, with how much of their first data page is
+  // nonzero: zeros mean the data was not in guest memory yet at upload (and nothing marked it since).
+  if (const u32 f = u32(fetch.Format()); (f == 18 || f == 19 || f == 20) && !t.gpu_written) {
+    static u32 logged = 0;
+    if (logged < 48) {
+      ++logged;
+      const u32 size = t.sample_pages[0] ? std::min<u32>(t.sample_sizes[0], 65536u) : 0;
+      const uint8_t *p = size ? GuestPhysicalPtr<const uint8_t>(t.sample_pages[0] << 12) : nullptr;
+      u32 nonzero = 0;
+      for (u32 i = 0; i < size; ++i)
+        nonzero += p[i] != 0;
+      RGPU_INFO("[lp3 tex] upload {:08X}: guest format {} {}x{} tiled {} endian {} data page {:08X}, {} of the first {} "
+                "bytes nonzero", t.guest_va, f, t.width, t.height, fetch.Tiled(), fetch.Endian(), t.sample_pages[0] << 12,
+                nonzero, size);
+    }
+  }
   return true;
 }
 
