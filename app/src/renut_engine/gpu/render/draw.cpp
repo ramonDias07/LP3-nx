@@ -84,6 +84,12 @@ REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only_verify);
 
 // banjo-nx (2026-10-17, a diagnostic for the deko3d renderer's missing river water): draws that read memexport results
 // as vertices take them through the CPU path (wait for the export, read it back) instead of stream_convert_cs.
+// lp3-nx (2026-11-25): see ClearTargets.
+REXCVAR_DEFINE_BOOL(lp3_renut_clear_spares_7e3_alias, true, "Banjo/Renut",
+                    "lp3-nx: a colour clear through another view of EDRAM leaves the 7e3 view's target as it was (Lost "
+                    "Planet 3 clears its light-attenuation 8888 view to white and restores the scene through the "
+                    "2_10_10_10 view, which never reaches the 7e3 target here: the gameplay washed out). Off: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // lp3-nx (2026-11-25): see SyncColorViewLocked.
 REXCVAR_DEFINE_BOOL(lp3_renut_view_prefer_7e3, true, "Banjo/Renut",
                     "lp3-nx: a resolve through the 2_10_10_10 view of EDRAM carries the pixels of the 7e3 target drawn "
@@ -15670,6 +15676,18 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
     d->clear_writes = d->writes;
   }
   for (HostSurface *alias : aliases) {
+    // lp3-nx (2026-11-25, the washed-out gameplay): UE3 clears its light-attenuation 8888 view over the scene's EDRAM to
+    // white, then draws the resolved scene back through the 2_10_10_10 view, which on the console rewrites the EDRAM the
+    // 7e3 view reads. Here that restore reaches only the 0x36 target, so the 7e3 scene stayed white (1.0) under the lights:
+    // a haze with silhouettes. The 7e3 alias keeps its scene (lp3_renut_clear_spares_7e3_alias).
+    if ((alias->format_word & 0x3F) == 0x3F && REXCVAR_GET(lp3_renut_clear_spares_7e3_alias)) {
+      static uint32_t logged = 0;
+      if (logged++ < 4)
+        RGPU_INFO("[renut] clear through format {:02X} ({}x{}) leaves the 7e3 view of its EDRAM ({}x{}) as it was "
+                  "(lp3_renut_clear_spares_7e3_alias)", t.color_count ? (t.colors[0]->format_word & 0x3F) : 0u,
+                  t.width, t.height, alias->width, alias->height);
+      continue;
+    }
     Targets a;
     a.colors[a.color_count++] = alias;
     a.width = alias->width;
