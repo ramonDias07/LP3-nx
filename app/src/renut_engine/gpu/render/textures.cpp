@@ -1039,6 +1039,13 @@ HostTexture *StackedResolveSource(const TextureFetch &fetch, const u32 desc[6], 
 void CopyStackedFromResolveLocked(HostTexture &t, HostTexture &src, u32 slice_rows) {
   if (src.handed_from || src.held_current)
     Lp3MaterialiseLocked(src);
+  // lp3-nx (2026-11-25, test 11: the LUT's red and blue swapped, the snow orange): the destination's image holds its
+  // channels swapped (view_swap_red_blue), which a copy keeps: the stacked texture reads them through the same swap. Its
+  // own view was made without it, so every bind takes a view made for its swizzle (SlotForSwizzle) with the swap.
+  if (src.view_swap_red_blue != t.view_swap_red_blue) {
+    t.view_swap_red_blue = src.view_swap_red_blue;
+    t.view_swizzle = 0xFFFFFFFFu;
+  }
   plume::RenderCommandList *cmd = State().command_list;
   TransitionTextureLocked(&src, plume::RenderTextureLayout::COPY_SOURCE);
   TransitionTextureLocked(&t, plume::RenderTextureLayout::COPY_DEST);
