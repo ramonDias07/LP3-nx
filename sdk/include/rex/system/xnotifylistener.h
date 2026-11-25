@@ -67,6 +67,7 @@ class XNotifyListener : public XObject {
   std::vector<std::pair<XNotificationID, uint32_t>> notifications_;
   uint64_t mask_ = 0;
   uint32_t max_version_ = 0;
+  bool unmatched_logged_ = false;
 };
 
 }  // namespace rex::system

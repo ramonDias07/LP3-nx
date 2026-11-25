@@ -81,6 +81,24 @@ bool XNotifyListener::DequeueNotification(XNotificationID id, uint32_t* out_data
     }
     break;
   }
+  if (!dequeued) {
+    // lp3-nx: a caller that asks only for one id (Wwise asks for
+    // XN_XMP_PLAYBACKCONTROLLERCHANGED) and waits on this listener together
+    // with its own events never takes the other ids out. Left signalled, the
+    // listener wins every wait-any as index 0 and the caller's own events are
+    // never seen (Lost Planet 3: the sound thread spun at 100 % and the main
+    // thread blocked on its full command queue after START). Clear the signal
+    // and keep the notifications: the next Enqueue sets it again and a
+    // get-any still returns them.
+    wait_handle_->Reset();
+    if (!unmatched_logged_) {
+      unmatched_logged_ = true;
+      REXSYS_INFO(
+          "[notify] listener {:08X}: asked for id {:#x}, {} other notification(s) pending "
+          "(the first {:#x}); signal cleared, notifications kept",
+          handle(), uint32_t(id), notifications_.size(), uint32_t(notifications_.front().first));
+    }
+  }
   return dequeued;
 }
 
