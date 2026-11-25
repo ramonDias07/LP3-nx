@@ -178,8 +178,40 @@ def push(src, old):
     print(f'on the SD: lp3-nx.nro sha256 {h0} (read back, same); old one: sd-antigo-{old}-{stamp}.nro')
 
 
+def toml(pairs):
+    """Sets keys of the SD's lp3.toml (key=value as written in toml; key= removes it); keeps a local copy before."""
+    import io
+    take_locks('toml')
+    try:
+        ftp = connect()
+        ftp.cwd(RD)
+        buf = io.BytesIO()
+        ftp.retrbinary('RETR lp3.toml', buf.write)
+        old = buf.getvalue().decode('utf-8')
+        os.makedirs(os.path.join(DIAG, 'toml'), exist_ok=True)
+        keep = os.path.join(DIAG, 'toml', 'lp3-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '.toml')
+        open(keep, 'w', encoding='utf-8', newline='').write(old)
+        lines = old.splitlines()
+        for pair in pairs:
+            k, v = pair.split('=', 1)
+            k = k.strip()
+            idx = [i for i, ln in enumerate(lines) if ln.split('=', 1)[0].strip() == k]
+            for i in reversed(idx):
+                del lines[i]
+            if v.strip():
+                lines.append(f'{k} = {v.strip()}')
+        ftp.storbinary('STOR lp3.toml', io.BytesIO(('\n'.join(lines) + '\n').encode('utf-8')))
+        ftp.quit()
+    finally:
+        drop_locks()
+    print(f'lp3.toml on the SD set ({len(pairs)} keys); old copy: {keep}')
+    print('\n'.join(lines))
+
+
 if __name__ == '__main__':
-    if len(sys.argv) >= 3 and sys.argv[1] == 'pull':
+    if len(sys.argv) >= 3 and sys.argv[1] == 'toml':
+        toml(sys.argv[2:])
+    elif len(sys.argv) >= 3 and sys.argv[1] == 'pull':
         pull(sys.argv[2])
     elif len(sys.argv) >= 4 and sys.argv[1] == 'push':
         push(sys.argv[2], sys.argv[3])
