@@ -1303,6 +1303,7 @@ REXCVAR_DEFINE_BOOL(blur_renut_diag_stage_census, false, "Banjo/Diagnostics",
                     "setup, render-thread items, NewOp, BeginCommandBuffer's fence) in the 10 s report. Two clock reads "
                     "and two atomics a stage when on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace renut::gpu { void LogViewSyncCensus(); }  // lp3-nx: render/draw.cpp
 namespace renut::gpu::census {
 Acc g_acc[kStageCount];
 std::atomic<int> g_on{-1};
@@ -1748,6 +1749,7 @@ void StatsGameFrame() {
                 g_color_not_left[2].exchange(0, std::memory_order_relaxed), g_color_not_left[3].exchange(0, std::memory_order_relaxed),
                 g_color_not_left[4].exchange(0, std::memory_order_relaxed));
   }
+  ::renut::gpu::LogViewSyncCensus();  // lp3-nx (2026-11-25): after the colour hand-over line
   // The generated code's self-checks (their "[verify]" line and any DIFFERENCE): banjo-nx's renderer reports them
   // in its own 10 s report; with Renut's renderer nobody did (package 27).
   banjo::CodegenChecksReport(static_cast<int>(since + 0.5));

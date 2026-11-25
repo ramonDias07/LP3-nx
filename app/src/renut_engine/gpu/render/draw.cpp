@@ -84,6 +84,11 @@ REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only_verify);
 
 // banjo-nx (2026-10-17, a diagnostic for the deko3d renderer's missing river water): draws that read memexport results
 // as vertices take them through the CPU path (wait for the export, read it back) instead of stream_convert_cs.
+// lp3-nx (2026-11-25): see SyncColorViewLocked.
+REXCVAR_DEFINE_BOOL(lp3_renut_view_prefer_7e3, true, "Banjo/Renut",
+                    "lp3-nx: a resolve through the 2_10_10_10 view of EDRAM carries the pixels of the 7e3 target drawn "
+                    "there since, even when another format's target was bound over that EDRAM after it (Lost Planet 3's "
+                    "scene resolve read a target nothing drew: black 3D). Off: only the last bound target, as before");
 REXCVAR_DEFINE_BOOL(banjo_renut_diag_no_stream_convert, false, "Banjo/Renut",
                     "Diagnostic: exported streams reach their draws through the CPU (no stream_convert_cs)");
 // banjo-nx (2026-10-17, a diagnostic for the depth of field that banjo_gpu_blend_skip breaks): pixel shaders (their
@@ -16404,27 +16409,69 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
 // after it. On the console both are the same memory; here each host format has its own target (surfaces.cpp, TargetKey). Halo
 // 3's last pass draws to a 2_10_10_10_FLOAT view and resolves through a 2_10_10_10 one, which was the black frame: the resolve
 // read a target nothing had drawn to. The floats are encoded into it as the console stores them. Other pairs are reported once.
+// lp3-nx (2026-11-25, the black 3D): every call below, by what was drawn last over the view's EDRAM, reported every 10 s
+// (banjo_renut_tuning.cpp), since the "not carried over" warning stops after 8 lines.
+static std::atomic<uint64_t> g_view_sync[5];  // 0 nothing drawn since, 1 in sync, 2 7e3 encoded, 3 7e3 preferred, 4 NOT carried
+static std::atomic<uint32_t> g_view_sync_pair{0};
+void LogViewSyncCensusImpl() {
+  const uint64_t n[5] = {g_view_sync[0].exchange(0), g_view_sync[1].exchange(0), g_view_sync[2].exchange(0),
+                         g_view_sync[3].exchange(0), g_view_sync[4].exchange(0)};
+  if (!(n[0] | n[1] | n[2] | n[3] | n[4]))
+    return;
+  const uint32_t pair = g_view_sync_pair.load(std::memory_order_relaxed);
+  RGPU_INFO("[renut] resolve views (SyncColorViewLocked), 10 s: {} with no other format drawn since, {} already in sync, "
+            "{} 7e3 encoded, {} of them with the 7e3 view preferred over a later one (lp3_renut_view_prefer_7e3), {} NOT "
+            "carried (last pair: view {:02X} over EDRAM last drawn as {:02X})",
+            n[0], n[1], n[2], n[3], n[4], pair >> 8, pair & 0xFF);
+}
 void SyncColorViewLocked(HostSurface *surface) {
   static std::vector<HostSurface *> aliases;
   ColorAliasesLocked(surface, aliases);
-  HostSurface *latest = nullptr;
-  for (HostSurface *alias : aliases) {
-    if (alias->bound_serial > surface->bound_serial && (!latest || alias->bound_serial > latest->bound_serial))
-      latest = alias;
-  }
-  if (!latest || (surface->synced_view == latest && surface->synced_writes == latest->writes))
-    return;
   constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36;
+  HostSurface *latest = nullptr, *latest_fp10 = nullptr;
+  for (HostSurface *alias : aliases) {
+    if (alias->bound_serial <= surface->bound_serial)
+      continue;
+    if (!latest || alias->bound_serial > latest->bound_serial)
+      latest = alias;
+    if ((alias->format_word & 0x3F) == kFormat2_10_10_10_Float_Edram && alias->samples == plume::RenderSampleCount::COUNT_1 &&
+        (!latest_fp10 || alias->bound_serial > latest_fp10->bound_serial))
+      latest_fp10 = alias;
+  }
+  if (!latest) {
+    g_view_sync[0].fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  // lp3-nx (2026-11-25): Lost Planet 3 resolves its 7e3 scene through the 2_10_10_10 view after an 8888 target was bound
+  // over the same EDRAM ("view 36 of EDRAM last drawn as 06"), so the resolve read a target nothing drew: the black 3D.
+  // With a 7e3 alias drawn since, its pixels are the ones carried (lp3_renut_view_prefer_7e3).
+  bool preferred = false;
+  if (latest != latest_fp10 && latest_fp10 && (surface->format_word & 0x3F) == kFormat2_10_10_10_As_16 &&
+      REXCVAR_GET(lp3_renut_view_prefer_7e3)) {
+    latest = latest_fp10;
+    preferred = true;
+  }
+  if (surface->synced_view == latest && surface->synced_writes == latest->writes) {
+    g_view_sync[1].fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
   auto &s = State();
   if ((latest->format_word & 0x3F) != kFormat2_10_10_10_Float_Edram || (surface->format_word & 0x3F) != kFormat2_10_10_10_As_16 ||
       latest->samples != plume::RenderSampleCount::COUNT_1 || surface->samples != plume::RenderSampleCount::COUNT_1 ||
       !s.view_fp10_encode_ps) {
+    g_view_sync[4].fetch_add(1, std::memory_order_relaxed);
+    g_view_sync_pair.store(((surface->format_word & 0x3F) << 8) | (latest->format_word & 0x3F), std::memory_order_relaxed);
     static uint32_t logged = 0;
     if (LogLimited(logged, 8))
-      RGPU_WARN("Resolve through a view of format {:02X} of EDRAM last drawn as {:02X}: its pixels are not carried over",
-                surface->format_word & 0x3F, latest->format_word & 0x3F);
+      RGPU_WARN("Resolve through a view of format {:02X} ({}x{}, samples {}) of EDRAM last drawn as {:02X} ({}x{}, samples "
+                "{}): its pixels are not carried over",
+                surface->format_word & 0x3F, surface->width, surface->height, uint32_t(surface->samples),
+                latest->format_word & 0x3F, latest->width, latest->height, uint32_t(latest->samples));
     return;
   }
+  g_view_sync[2].fetch_add(1, std::memory_order_relaxed);
+  if (preferred)
+    g_view_sync[3].fetch_add(1, std::memory_order_relaxed);
   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
   if (surface->handed)
     DepthHandOverBeforeBindLocked(surface, nullptr, 0);
@@ -16501,6 +16548,8 @@ plume::RenderRect ClampRect(const ClearRect *rect, uint32_t width, uint32_t heig
 }
 
 } // namespace
+// lp3-nx (2026-11-25): the census above, for banjo_renut_tuning.cpp's 10 s report.
+void LogViewSyncCensus() { LogViewSyncCensusImpl(); }
 
 void ReadClearViewport(const u8 *device_state, float viewport[4]) {  // blur-nx (2026-11-13, #55)
   const GuestDevice device(device_state);
