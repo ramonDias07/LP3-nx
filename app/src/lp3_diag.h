@@ -81,6 +81,8 @@ struct Context {
   std::shared_ptr<RingSink> ring;
   std::filesystem::path exe_dir, config, game_root;
   bool (*renderer_active)() = nullptr;  // the renderer's state, asked at capture time
+  // The picture on screen (RGBX rows), for lp3_diag/quadros/; null or false: none.
+  bool (*grab_frame)(uint32_t& width, uint32_t& height, size_t& stride, std::vector<uint8_t>& rgbx) = nullptr;
   std::mutex capture_mutex;
   std::thread worker;  // heartbeat and lp3_diag_after_s
   std::atomic<bool> stop{false};
@@ -180,7 +182,7 @@ inline void Capture(const char* reason) {
         << "\n\n"
         << "renderer: " << (RendererActive() ? "reNut" : "none in this build") << "\n"
         << "frames: "
-        << (RendererActive() ? "not written yet (lp3_diag/quadros/ is for them: the renderer's CaptureFrame goes here)"
+        << (RendererActive() ? "lp3_diag/quadros/captura_NNN.bmp, the same number as this folder (when the grab worked)"
                              : "none, there is no renderer in this build")
         << "\n"
         << "last milestone: " << rex::lp3diag::LastPhase() << "\n\n"
@@ -203,8 +205,46 @@ inline void Capture(const char* reason) {
                   ? "asked of the stall watchdog (see logs/rex/rex_profile.log)"
                   : "not asked (set banjo_stall_watch_seconds = 5 in lp3.toml to have it)");
 #endif
-  REXLOG_INFO("[LP3 captura] done: log_recente.txt ({} lines), io.txt, estado.txt in {}; frames: {}", lines, dir.string(),
-              RendererActive() ? "not written yet" : "none, no renderer in this build");
+  // The picture on screen: a 24-bit BMP (no compression to write, opens anywhere), from the renderer's next Present.
+  std::string frame_note = RendererActive() ? "the renderer gave no picture" : "none, no renderer in this build";
+  uint32_t w = 0, h = 0;
+  size_t stride = 0;
+  std::vector<uint8_t> rgbx;
+  if (RendererActive() && c.grab_frame && c.grab_frame(w, h, stride, rgbx) && w && h &&
+      rgbx.size() >= size_t(h - 1) * stride + size_t(w) * 4) {
+    const auto qdir = c.exe_dir / "lp3_diag" / "quadros";
+    std::filesystem::create_directories(qdir, ec);
+    const auto path = qdir / fmt::format("captura_{:03d}.bmp", n);
+    const uint32_t row = (w * 3 + 3) & ~3u;
+    const uint32_t image_size = row * h, file_size = 54 + image_size;
+    uint8_t hdr[54] = {'B', 'M'};
+    auto put32 = [&hdr](int at, uint32_t v) {
+      for (int i = 0; i < 4; ++i) hdr[at + i] = uint8_t(v >> (8 * i));
+    };
+    put32(2, file_size);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, w);
+    put32(22, h);
+    hdr[26] = 1;
+    hdr[28] = 24;
+    put32(34, image_size);
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    std::vector<uint8_t> line(row, 0);
+    for (uint32_t y = 0; y < h; ++y) {  // BMP rows go bottom-up, BGR
+      const uint8_t* src = rgbx.data() + size_t(h - 1 - y) * stride;
+      for (uint32_t x = 0; x < w; ++x) {
+        line[x * 3 + 0] = src[x * 4 + 2];
+        line[x * 3 + 1] = src[x * 4 + 1];
+        line[x * 3 + 2] = src[x * 4 + 0];
+      }
+      out.write(reinterpret_cast<const char*>(line.data()), row);
+    }
+    frame_note = out.good() ? fmt::format("{} ({}x{})", path.string(), w, h) : "the BMP could not be written";
+  }
+  REXLOG_INFO("[LP3 captura] done: log_recente.txt ({} lines), io.txt, estado.txt in {}; frame: {}", lines, dir.string(),
+              frame_note);
 }
 
 // A chord of the port menu model (rex::input::nx::Chord): logged, and L3 + R3 writes the capture.

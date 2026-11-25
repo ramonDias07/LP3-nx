@@ -15,8 +15,11 @@
 param([switch]$NoCentroid)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$py = "C:\Python314\python.exe"
+# lp3-nx: the usogeral Python (nothing is installed on C: on this machine).
+$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
+# lp3-nx: the PC tree with Renut is app/out/pc-renut (only XenosRecomp and renut_gpu built there).
+if (-not (Test-Path $exe)) { $exe = Join-Path $root "app\out\pc-renut\xenos_recomp\build\XenosRecomp\XenosRecomp.exe" }
 $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_common.h"
 $dump = Join-Path $root "out\renut_shader_dump"
 $work = Join-Path $root $(if ($NoCentroid) { "out\deko3d_shaders_nocentroid" } else { "out\deko3d_shaders" })
@@ -50,7 +53,15 @@ try {
     & $py tools\deko3d_shader_package.py --glsl (Join-Path $work "glsl_opt") --out $pkg
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shader_package.py failed" }
     if (-not $NoCentroid) {
-        & $py tools\renut_switch_shader_cache.py --pc app\out\pc
+        # lp3-nx: no full PC build here; the PC-style table (out/lp3_pc_cache/renut_gpu/shader_cache.cpp) is made
+        # straight from the dump by XenosRecomp, as for test 5, then read by step 3.
+        $pcCache = Join-Path $root "out\lp3_pc_cache"
+        New-Item -ItemType Directory -Force (Join-Path $pcCache "renut_gpu") | Out-Null
+        $env:BANJO_HLSL_OVERRIDE = $early
+        & $exe $dump (Join-Path $pcCache "renut_gpu\shader_cache.cpp") $common
+        if ($LASTEXITCODE -ne 0) { throw "XenosRecomp (PC table) failed" }
+        Remove-Item Env:\BANJO_HLSL_OVERRIDE
+        & $py tools\renut_switch_shader_cache.py --pc $pcCache
         if ($LASTEXITCODE -ne 0) { throw "renut_switch_shader_cache.py failed" }
     }
 } finally { Pop-Location; Remove-Item Env:\BANJO_CENTROID -ErrorAction SilentlyContinue }

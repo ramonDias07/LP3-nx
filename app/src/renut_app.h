@@ -225,6 +225,23 @@ public:
     // to its NRO), and the in-memory copy of the log that the L3 + R3 capture writes out.
     void OnPostInitLogging() override {
         lp3::diag::LogSession(config_path(), game_data_root(), &RenderedByRenut);
+        lp3::diag::C().grab_frame = &GrabFrame;
+    }
+    // lp3-nx: the picture on screen for the L3 + R3 capture (lp3_diag/quadros/), RGBX rows.
+    static bool GrabFrame(uint32_t& width, uint32_t& height, size_t& stride, std::vector<uint8_t>& rgbx) {
+#if BANJO_RENUT_RENDERER
+        if (!banjo::renut_gpu::Active()) return false;
+        rex::ui::RawImage image;
+        if (!renut::gpu::CaptureFrame(image) || !image.width || !image.height) return false;
+        width = image.width;
+        height = image.height;
+        stride = image.stride;
+        rgbx = std::move(image.data);
+        return true;
+#else
+        (void)width; (void)height; (void)stride; (void)rgbx;
+        return false;
+#endif
     }
     static bool RenderedByRenut() {
 #if BANJO_RENUT_RENDERER
