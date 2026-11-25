@@ -138,7 +138,10 @@ def pull(name):
         os.makedirs(os.path.join(dst, 'quadros_png'), exist_ok=True)
         for f in sorted(os.listdir(q)):
             if f.endswith('.bmp'):
-                bmp_to_png(os.path.join(q, f), os.path.join(dst, 'quadros_png', f[:-4] + '.png'))
+                try:
+                    bmp_to_png(os.path.join(q, f), os.path.join(dst, 'quadros_png', f[:-4] + '.png'))
+                except (IndexError, struct.error):
+                    print(f'frame {f}: truncated BMP ({os.path.getsize(os.path.join(q, f))} bytes), no PNG')
         print('frames:', ', '.join(sorted(os.listdir(os.path.join(dst, 'quadros_png')))))
     sc = os.path.join(dst, 'shader_capture')
     if os.path.isdir(sc):
