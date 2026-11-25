@@ -16550,6 +16550,8 @@ plume::RenderRect ClampRect(const ClearRect *rect, uint32_t width, uint32_t heig
 } // namespace
 // lp3-nx (2026-11-25): the census above, for banjo_renut_tuning.cpp's 10 s report.
 void LogViewSyncCensus() { LogViewSyncCensusImpl(); }
+// lp3-nx (2026-11-25): MaterialiseLocked for render/textures.cpp (lp3_renut_stacked_resolve_alias).
+bool Lp3MaterialiseLocked(HostTexture &d) { return MaterialiseLocked(d, false); }
 
 void ReadClearViewport(const u8 *device_state, float viewport[4]) {  // blur-nx (2026-11-13, #55)
   const GuestDevice device(device_state);

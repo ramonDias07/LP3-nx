@@ -38,6 +38,8 @@ namespace renut::gpu {
 // sasrt-nx (2026-11-21, sasrt_resolve_remake_carry; port 257): render/draw.cpp, a resolve destination's content drawn
 // into the texture made again for it.
 bool SasrtCarryResolveContentLocked(HostTexture *from, HostTexture *to);
+// lp3-nx (2026-11-25): render/draw.cpp's MaterialiseLocked (a handed-over resolve drawn into its own texture).
+bool Lp3MaterialiseLocked(HostTexture &d);
 
 namespace {
 
@@ -1009,6 +1011,57 @@ HostTexture *DepthWordsSource(const TextureFetch &fetch);  // below (sasrt-nx 20
 // The resolve destination another header wrote this texture's memory through,
 // when it holds the same data (SameData). Only the GPU has what the resolve
 // wrote.
+REXCVAR_DEFINE_BOOL(lp3_renut_stacked_resolve_alias, true, "Banjo/Renut",
+                    "lp3-nx (2026-11-25): a stacked texture over a 2D resolve destination (the same memory, format and "
+                    "endianness; the destination as wide, its height the depth times the slice rows) takes layer z from "
+                    "the destination's rows z * slice rows on. Lost Planet 3's 16x16x16 grading LUT is resolved as 16x512 "
+                    "and sampled stacked: made from guest memory it was zero, the graded frame black. Off: guest memory")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// lp3-nx (2026-11-25): the 2D resolve destination a stacked fetch reads as its slices (lp3_renut_stacked_resolve_alias).
+HostTexture *StackedResolveSource(const TextureFetch &fetch, const u32 desc[6], u32 &slice_rows) {
+  static const bool on = REXCVAR_GET(lp3_renut_stacked_resolve_alias);
+  if (!on || !fetch.Stacked())
+    return nullptr;
+  auto it = g_resolve_targets.find(fetch.BasePage());
+  if (it == g_resolve_targets.end() || !it->second || !it->second->texture)
+    return nullptr;
+  HostTexture *r = it->second;
+  if (r->stacked || r->dimension != TextureDimension::Tex2D || r->words || r->extra_levels ||
+      ((r->desc[1] ^ desc[1]) & ~0x400u) != 0)
+    return nullptr;
+  u32 w, h, d;
+  fetch.Size(w, h, d);
+  if (d < 2 || r->width != w || r->height % d != 0 || r->height / d < h)
+    return nullptr;
+  slice_rows = r->height / d;
+  return r;
+}
+void CopyStackedFromResolveLocked(HostTexture &t, HostTexture &src, u32 slice_rows) {
+  if (src.handed_from || src.held_current)
+    Lp3MaterialiseLocked(src);
+  plume::RenderCommandList *cmd = State().command_list;
+  TransitionTextureLocked(&src, plume::RenderTextureLayout::COPY_SOURCE);
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::COPY_DEST);
+  const u32 layers = std::min<u32>(t.depth, src.height / slice_rows);
+  for (u32 z = 0; z < layers; ++z) {
+    plume::RenderBox box;
+    box.left = 0;
+    box.top = int32_t(z * slice_rows);
+    box.front = 0;
+    box.right = int32_t(std::min(t.width, src.width));
+    box.bottom = int32_t(z * slice_rows + std::min(t.height, slice_rows));
+    box.back = 1;
+    cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), 0, z),
+                           plume::RenderTextureCopyLocation::Subresource(src.texture.get(), 0, 0), 0, 0, 0, &box);
+  }
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+  static uint32_t logged = 0;
+  if (logged++ < 8)
+    RGPU_INFO("[renut] stacked texture {:08X} ({}x{}x{}, layers {}) copied from resolve destination {:08X} ({}x{}, {} rows "
+              "a slice, host formats {} and {}, red/blue swapped {} and {}) (lp3_renut_stacked_resolve_alias)",
+              t.guest_va, t.width, t.height, t.depth, layers, src.guest_va, src.width, src.height, slice_rows,
+              int(t.host_format), int(src.host_format), t.view_swap_red_blue, src.view_swap_red_blue);
+}
 HostTexture *ResolvedAlias(u32 texture_va, const TextureFetch &fetch, const u32 desc[6]) {
   auto it = g_resolve_targets.find(fetch.BasePage());
   if (it == g_resolve_targets.end())
@@ -2123,6 +2176,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     if (fx)
       fx->depth_source = true;  // banjo-nx (2026-10-19, render-thread proposal 3)
   }
+  // lp3-nx (2026-11-25): a stacked read of a 2D resolve destination (lp3_renut_stacked_resolve_alias).
+  u32 stack_rows = 0;
+  HostTexture *const stack_src = !depth_source ? StackedResolveSource(fetch, desc, stack_rows) : nullptr;
   const RenderScale scale = depth_source ? depth_source->scale : RenderScale{};
   if (slot && !slot->gpu_written && slot->scale != scale) {
     Retire(*slot);
@@ -2149,7 +2205,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     // banjo-nx (2026-10-18, the colour flashes): memory a resolve wrote, sampled as other data than the resolve's
     // (ResolvedAlias said no) and not as its depth words: this texture is made from guest memory, which only has what
     // the CPU wrote there.
-    if (!depth_source) {
+    if (!depth_source && !stack_src) {
       auto it = g_resolve_targets.find(fetch.BasePage());
       if (it != g_resolve_targets.end() && it->second && it->second->texture) {
         static uint32_t logged = 0;
@@ -2215,6 +2271,13 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                 depth_source->guest_va);
     }
     CopyDepthWords(t, *depth_source);
+  } else if (stack_src && !t.gpu_written) {
+    if (t.checked_frame != g_frame) {  // lp3-nx (2026-11-25): lp3_renut_stacked_resolve_alias, once a frame
+      t.checked_frame = g_frame;
+      CopyStackedFromResolveLocked(t, *stack_src, stack_rows);
+      t.uploaded = true;
+      stack_src->used_frame = g_frame;
+    }
   } else if (!t.gpu_written && t.checked_frame != g_frame) {
     t.checked_frame = g_frame;
     if (!fetch.Tiled()) {
