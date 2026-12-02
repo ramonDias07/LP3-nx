@@ -28,7 +28,7 @@ A [release v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1) tem do
 4. Abra o `lp3-nx.nro` (de preferência por um forwarder).
 
 **Menu do port:** `+` e `−` juntos. Resolução (portátil/dock), resolução dinâmica, SMAA, botões no layout do Xbox, limite
-de 30/60 FPS, contador de FPS, clocks de CPU/GPU durante carregamentos e aviso de compilação de shaders. **RESTORE
+de 30/60 FPS, contador de FPS, boost de CPU/GPU e aviso de compilação de shaders. **RESTORE
 DEFAULTS** volta para o `lp3_padrao.toml` (a configuração recomendada) e **FACTORY SETTINGS** para os valores de fábrica;
 os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
 
@@ -41,7 +41,7 @@ os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
 | Área | Estado (v0.1) |
 | --- | --- |
 | Progresso | Missões iniciais (local do acidente, primeiras missões da base e dos postos) até a área da caverna do Diaz. As missões seguintes ainda não foram testadas. |
-| Desempenho | No modo portátil, com o `lp3.toml` da release (limite de 30 FPS): gameplay quase sempre a 30 FPS, com quedas para ~27 em cenas com muitas explosões e luzes. Os menus podem ficar um pouco abaixo de 30. O modo dock ainda não foi bem testado. Não precisa de overclock: o port sobe os clocks sozinho só nos carregamentos e na compilação de shaders. |
+| Desempenho | No modo portátil, com o `lp3.toml` da release (limite de 30 FPS): gameplay quase sempre a 30 FPS, com quedas para ~27 em cenas com muitas explosões e luzes. Os menus podem ficar um pouco abaixo de 30. O modo dock ainda não foi bem testado. Não precisa de overclock: quando o jogo fica pesado, o port sobe por pouco tempo a CPU (1785 MHz) e a GPU (614 MHz) e depois volta ao clock que estava em uso. Os valores do boost podem ser mudados no menu do port. |
 | Save | Salvar, carregar e reiniciar no checkpoint funcionam. |
 | Estabilidade | Nenhum travamento nas últimas sessões de teste. |
 | Som | OK. |
@@ -129,7 +129,7 @@ builds the game files and the shader caches in about 3–4 hours; copy its `swit
 Start `lp3-nx.nro` (a forwarder is recommended). No Python or building needed.
 
 **Status (handheld, release `lp3.toml`, 30 FPS cap):** gameplay mostly at 30 FPS, dips to ~27 in heavy explosion/light
-scenes; docked not fully tested yet. No overclock needed. Saving, loading and checkpoint restart work. No crashes in the
+scenes; docked not fully tested yet. No overclock needed: when the game gets heavy, the port briefly boosts CPU (1785 MHz) and GPU (614 MHz), then returns to the clock that was in use before (boost values can be changed in the port menu). Saving, loading and checkpoint restart work. No crashes in the
 last test sessions; audio OK. Known issues: some light/lens-flare effects show through walls or pop, heavy fire scenes
 drop FPS, first visits to an area may stutter while shaders compile (an on-screen notice shows it), long loads (~15 s for
 checkpoint reloads).
