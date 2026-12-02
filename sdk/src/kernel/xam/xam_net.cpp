@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <cstring>
+#include <random>
 
 #if REX_PLATFORM_MAC
 #include <sys/select.h>
@@ -234,9 +235,15 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
 }
 
 u32 NetDll_XNetRandom_entry(u32 caller, mapped_void buffer_ptr, u32 length) {
-  // For now, constant values.
-  // This makes replicating things easier.
-  std::memset(buffer_ptr, 0xBB, length);
+  // lp3-nx 2026-11-30: real random bytes, as Xenia does. The old constant 0xBB fill gave every
+  // actor GUID the game creates (appCreateGuid) the same value; UE3 checkpoints store actors by
+  // GUID, so a reload mixed them up (Lost Planet 3: respawn inside the rock at the ice-cave entrance).
+  thread_local std::random_device rd;
+  auto* out = reinterpret_cast<uint8_t*>(static_cast<void*>(buffer_ptr));
+  for (u32 i = 0; i < length; i += 4) {
+    uint32_t v = rd();
+    std::memcpy(out + i, &v, std::min<u32>(4, length - i));
+  }
 
   return 0;
 }

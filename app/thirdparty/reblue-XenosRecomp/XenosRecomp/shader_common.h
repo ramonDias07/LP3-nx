@@ -46,6 +46,23 @@
     X(Normal,    1, 27)
 #endif
 
+// asura-nx (v1.0.0): POSITION5-7 at locations 29-31 outside the morph set (UE3 vertex shaders read them), which fills
+// the 32 inputs. A compile-time switch for the translator and the host alike, 0 by default here (renut-ultimate's
+// hardening: the host adds every row a shader does not read as a zero-stream input, render/vertex_format.cpp, so the
+// rows on by default would give every pipeline three more attributes); a port whose shaders read them defines it 1
+// (then rebuild the shader cache and the host).
+#ifndef RENUT_VERTEX_INPUTS_POSITION5_7
+#define RENUT_VERTEX_INPUTS_POSITION5_7 1  // lp3-nx (2026-11-24): Lost Planet 3's vs_0ff548d34e454b3d reads Position 0 to 7; the base's default is 0
+#endif
+#if !defined(RENUT_VERTEX_INPUTS_MORPH) && RENUT_VERTEX_INPUTS_POSITION5_7
+#define RENUT_VERTEX_INPUTS_29_31(X) \
+    X(Position,  5, 29) \
+    X(Position,  6, 30) \
+    X(Position,  7, 31)
+#else
+#define RENUT_VERTEX_INPUTS_29_31(X)
+#endif
+
 // SPIR-V vertex input locations for reNut, shared with its host input-layout
 // builder. Covers every vertex element N&B's shaders declare. Like reblue's
 // above, only a define: the recompiler reads it under RENUT_RECOMP.
@@ -75,12 +92,7 @@
     X(TexCoord, 10, 22) \
     RENUT_VERTEX_INPUTS_23_27(X) \
     X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
-    /* lp3-nx (2026-11-24): Lost Planet 3's vs_0ff548d34e454b3d reads Position 0 to 7 (eight streams); dxc stopped on the three it had */ \
-    /* no location for ("partial explicit stage input location assignment"). The host layout fills every row's location with a */ \
-    /* zero stream, so these rows add three more; the deko3d GLSL step renumbers a shader's inputs to uam's 16. */ \
-    X(Position,  5, 29) \
-    X(Position,  6, 30) \
-    X(Position,  7, 31)
+    RENUT_VERTEX_INPUTS_29_31(X)
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)
@@ -831,8 +843,16 @@ float4 banjoTrim(float4 c, uint target)
         c.xyz = renutLinearToGamma(c.xyz);
     // Saturated: the alpha of the formats that use a bias is unorm on the console (2 bits in 2_10_10_10_FLOAT), and a blend
     // reads what the target can hold. A shader that does not divide its alpha by the bias would blend past 1 here.
+#if defined(DMC_TARGET_WIDE_ALPHA) && DMC_TARGET_WIDE_ALPHA
+    // dmc_devil-nx (DMC-11, dmc_renut_target_wide_alpha): bits 4-7 of constant 927, the 16_16_16_16 and
+    // 16_16_16_16_FLOAT targets, whose alpha is as wide as their colour: scaled, not saturated (the resolve divides it
+    // back). Only in a package made with DMC_TARGET_WIDE_ALPHA=1 (XenosRecomp); otherwise the line below, as before.
+    if (bias != 0u)
+        c.w = ((g_banjoTargetBiasRgb >> (target + 4u)) & 1u) != 0u ? c.w * biasScale : saturate(c.w * biasScale);
+#else
     if (bias != 0u)
         c.w = saturate(c.w * biasScale);
+#endif
     const uint m = (g_banjoOutputTrim >> (target * 4u)) & 0xFu;
     const float v = g_banjoTrimPoison != 0u ? 60000.0 : 0.0;
     return select(bool4((m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u), float4(v, v, v, v), c);

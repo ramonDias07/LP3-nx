@@ -28,6 +28,8 @@ namespace ui {
 // the menus' focus: an application's full-screen menu owns every button. Any thread.
 void SetGameInputBlocked(bool blocked);
 bool GameInputBlocked();
+// lp3-nx (2026-11-25): the blocking menu says it was drawn (every OnDraw); GameInputBlocked() holds only while it is.
+void NoteGameInputBlockDrawn();
 
 class ImGuiDialog {
  public:

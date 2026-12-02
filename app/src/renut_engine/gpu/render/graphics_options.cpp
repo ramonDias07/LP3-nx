@@ -11,6 +11,7 @@
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/guest/widescreen.h"
+#include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/format.h"
 
 REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphics",
@@ -45,13 +46,11 @@ REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_resolution_docked, true, "Nuts&Bolts/Gra
                     "_high (in place of banjo_renut_render_height_docked, the fixed docked resolution), as "
                     "banjo_renut_dynamic_resolution_handheld does in handheld mode");
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_handheld_low, 540, "Nuts&Bolts/Graphics",
-                     "banjo_renut_dynamic_resolution_handheld: the handheld range's low height (a multiple of 9)")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                     "banjo_renut_dynamic_resolution_handheld: the handheld range's low height (a multiple of 9). Live: the steps are built again when it changes (lp3-nx 2026-11-29, t48)")
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_handheld_high, 720, "Nuts&Bolts/Graphics",
-                     "banjo_renut_dynamic_resolution_handheld: the handheld range's high height")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                     "banjo_renut_dynamic_resolution_handheld: the handheld range's high height. Live (lp3-nx 2026-11-29, t48)")
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_low, 972, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_docked: the docked range's low height (972 = 1728x972 by default, "
                      "the user's choice of 2026-11-22; 720 before)")
@@ -91,8 +90,7 @@ REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_up_s, 1.0, "Nuts&Bolts/Graphics",
 // banjo-nx (2026-10-28): 34.5 (the user's choice; a decimal key since then), 40 before.
 REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_gpu_ms, 34.5, "Nuts&Bolts/Graphics",
                       "banjo_renut_dynamic_resolution: the GPU's time a frame (ms, a moving average) above which the low "
-                      "height is taken (10 to 200)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                      "height is taken (10 to 200). Live, read every frame (lp3-nx 2026-11-29, t48)");
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_test_s, 0, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution test: alternate the two heights every N seconds whatever the load "
                      "(0: by the GPU's time)")
@@ -115,6 +113,15 @@ REXCVAR_DEFINE_STRING(renut_post_process_precision, "High", "Nuts&Bolts/Graphics
                       "console's 8 bits (faint glow shows as blobs sliding over dark areas), High "
                       "uses 16 bits.")
     .allowed({"Game", "High"});
+
+// lp3-nx (2026-11-25, test 14): Lost Planet 3's colour-grading LUT target is a 16x512 strip.
+REXCVAR_DEFINE_BOOL(lp3_renut_scale_skips_strips, true, "Banjo/Renut",
+                    "lp3-nx (2026-11-25): with the internal resolution below the display's, a single-sampled target "
+                    "that is a narrow strip (one side a sixteenth of the screen's or less, the other eight times it or "
+                    "more) stays at the console's size like the post-processing buffers. Lost Planet 3's 16x512 grading LUT (resolved and read as a "
+                    "16x16x16 stacked texture) scaled to 12x384 no longer matched the stacked copy's 32-row slices: "
+                    "false colours. Off: such targets follow the internal resolution")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
 
@@ -209,6 +216,28 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     return resolution.Times(2);
   if (IsPostProcessBuffer(desc, width, height))
     return {};  // the console's
+  // lp3-nx (2026-11-25, test 14): a strip (one side a quarter of the screen's or less) is not a screen image: the
+  // console's size (lp3_renut_scale_skips_strips). Depth and colour alike, so a pair keeps one scale.
+  static const bool skip_strips = REXCVAR_GET(lp3_renut_scale_skips_strips);
+  // (2026-11-25, review M3) Narrow strips only: one side a sixteenth of the screen's or less and the other at least
+  // eight times it (16x512). The first rule, a quarter on either side, also caught the 256x256 scene downsample.
+  if (skip_strips && IsDeko3D() &&
+      ((width * 16 <= GuestScreenWidth() && height >= width * 8) ||
+       (height * 16 <= kGuestScreenHeight && width >= height * 8))) {
+    static uint32_t logged = 0;
+    if (resolution.code != 0 && logged < 4) {
+      ++logged;
+      RGPU_INFO("[renut] {} target {}x{} kept at the console's size while the 3D is at {:.3g}x "
+                "(lp3_renut_scale_skips_strips)", d3d::IsDepthFormat(desc.Format) ? "depth" : "colour", width,
+                height, resolution.Factor());
+    }
+    return {};
+  }
+  // asura-nx (asura_renut_stacked_resolve_alias, textures.cpp): colour-grading LUT targets (e.g. UE3 16x512 tiled
+  // stacked-slice resolve target) kept at exact 1x guest texels so the stacked 2D array slice copies align 1:1.
+  static const bool lut_targets_1x = REXCVAR_QUERY(bool, asura_renut_stacked_resolve_alias);
+  if (lut_targets_1x && !d3d::IsDepthFormat(desc.Format) && width <= 32 && height >= 256)
+    return {};
   // banjo-nx (2026-10-21, package 36z2): a depth target of a quarter of the screen or less goes with the colour targets
   // of that size (the post-processing buffers' rule, which takes colour only): a 128x128 one at 0.9x under its 128x128
   // colour target at 1x cut its draws to 115x115 (console log of 36z: ten draws a frame).
@@ -248,7 +277,8 @@ bool DynamicModeOn(bool docked) {
 }
 bool DynamicResolutionOn() { return DynamicModeOn(false) || DynamicModeOn(true); }
 int32_t DynamicHeight(bool docked, bool high) {
-  static const int32_t v[4] = {int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_low)),
+  // lp3-nx (2026-11-29, t48): read at every call (was cached once), so the live keys take effect.
+  const int32_t v[4] = {int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_low)),
                                int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_high)),
                                int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_low)),
                                int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_high))};
@@ -260,9 +290,9 @@ double DynamicUpSeconds() {
   return v;
 }
 double DynamicGpuMs() {
-  static const double set = double(REXCVAR_GET(banjo_renut_dynamic_gpu_ms));
-  static const double v = set < 10.0 ? 10.0 : set > 200.0 ? 200.0 : set;
-  return v;
+  // lp3-nx (2026-11-29, t48): read at every call (was cached once), so the live key takes effect.
+  const double set = double(REXCVAR_GET(banjo_renut_dynamic_gpu_ms));
+  return set < 10.0 ? 10.0 : set > 200.0 ? 200.0 : set;
 }
 int32_t DynamicTestSeconds() {
   static const int32_t v = int32_t(REXCVAR_GET(banjo_renut_dynamic_test_s));

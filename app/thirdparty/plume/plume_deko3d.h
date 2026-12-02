@@ -244,6 +244,12 @@ namespace plume {
         uint32_t txqMask = 0;
         // vivapinata-nx (2026-11-03): a vertex shader that has the kill's constant 914 (tools/deko3d_glsl_opt.py vskill).
         bool writesVertexKill = false;
+        // banjo-nx (2026-11-23, banjo_renut_tile_twin_merge): a pixel shader's banjo-dk "twin=R" (tools/deko3d_glsl_opt.py
+        // twinsel): R + 1, the float register the lower predicated tile's value replaces below a row; 0: none.
+        uint32_t twinRegPlusOne = 0;
+        // banjo-nx (2026-11-23): a pixel shader whose text names gl_FragCoord (it may read the pixel position, VPOS); true
+        // for any other stage.
+        bool readsFragCoord = true;
         // blur-nx (2026-11-12): a vertex or geometry shader whose text names gl_ClipDistance (true for the other stages).
         // One that does not writes no clip distance in any variant, and its pipelines draw with the clip slot off
         // (Deko3DGraphicsPipeline::noUserClip).
@@ -407,6 +413,9 @@ namespace plume {
         DkColorWriteState colorWrite{};
         DkBlendState blend[8]{};
         uint32_t blendWords[8][7]{}; // the IndependentBlend registers written again (deko3d 0.5.0's FuncAlphaDst)
+        // dmc_devil-nx (Deko3DOptions::blendWordsNeeded): bit i, target i blends with an alpha destination factor other
+        // than its colour one (the only case deko3d 0.5.0's FuncAlphaDst gets wrong).
+        uint32_t blendWordsMask = 0;
         DkDepthStencilState depthStencil{};
         uint8_t stencilReadMask = 0xFF, stencilWriteMask = 0xFF, stencilReference = 0;
         float depthBias = 0.0f, depthBiasClamp = 0.0f, slopeScaledDepthBias = 0.0f;
@@ -522,6 +531,15 @@ namespace plume {
         // zero stream at every draw).
         DkBufExtents boundVtx[16]{};
         uint32_t boundVtxValid = 0;
+        // asura-nx (Deko3DOptions::vtxStateChecked): the attribute and buffer state bound last, and the strides given.
+        DkVtxAttribState boundVtxAttrib[32]{};
+        uint32_t boundVtxAttribCount = 0;
+        bool boundVtxAttribValid = false;
+        DkVtxBufferState boundVtxBufState[16]{};
+        uint32_t boundVtxBufStateCount = 0;
+        bool boundVtxBufStateValid = false;
+        uint32_t drawVtxStrideMask = 0;
+        uint32_t drawVtxStride[16]{};
         // banjo-nx (2026-10-23, batch 6): a slot or the graphics pipeline changed since bindGraphicsBuffers last ran
         // (with neither, every slot its pipeline reads is bound for its stages already: the walk binds nothing).
         bool graphicsBuffersDirty = true;
@@ -671,6 +689,7 @@ namespace plume {
         // last Full barrier, are not ordered without the barrier).
         bool copyRunFenced = false;
         uint32_t sampleMaskSet = 0xFFFFFFFFu;  // port 166: the mask last recorded (none yet in this list)
+        uint8_t srgbSet = 0xFFu;  // dmc_devil-nx (Deko3DOptions::srgbRegisterKept): 0x56E as last written; 0xFF: unknown
         void flushBarriers() {
             flushBarriersRaw();
             copyRunFenced = false;
@@ -686,6 +705,9 @@ namespace plume {
         // sasrt-nx (2026-11-08, Deko3DOptions::vsInputMask): the pipeline's vertex attributes and buffers, the ones its
         // bound vertex variant does not read as constants (bound only when that differs from what is bound).
         void bindVertexInput(const Deko3DGraphicsPipeline *p, const DkShader *vs);
+        // asura-nx (Deko3DOptions::vtxStateChecked): the binds above, skipped when the state is the one bound.
+        void bindVtxAttribStateChecked(const DkVtxAttribState *states, uint32_t count);
+        void bindVtxBufferStateChecked(const DkVtxBufferState *base, uint32_t count);
         // sasrt-nx (2026-11-08, Deko3DOptions::trackedImageInvalidate): image id 'id' of the bound image set sampled in
         // the current epoch; every bound one again (after a drop: later draws sample them still).
         void markSampled(uint32_t id);
@@ -832,6 +854,9 @@ namespace plume {
             // fetch-specialised pipelines, built on the prebuild thread while the draws use the generic one): no rest.
             bool urgent = false;
             bool background = false;  // asked by a thread that does not draw (Deko3DSetBackgroundThread): queued last
+            // lp3-nx (2026-11-28, shader notice): counted in g_deko3dCompilesInFlight (countCompile /
+            // uncountCompile; under compileMutex while queued, by its owner once out of the queue).
+            bool counted = false;
             Deko3DVariantRequest request;  // the text is made from it on the uam thread, one at a time
             std::string ownSource;
             std::vector<uint8_t> ownDksh;
@@ -1076,6 +1101,16 @@ namespace plume {
     bool Deko3DShaderReadsVertexId(const RenderShader *shader);
     // vivapinata-nx (2026-11-03): whether a vertex shader has the kill's constant 914 (Deko3DShaderUsage::writesVertexKill).
     bool Deko3DShaderWritesVertexKill(const RenderShader *shader);
+    // S4ep2-XBLA-nx (2026-11-19): one variant of a shader made ready now (read from the cache, or compiled with this
+    // thread waiting), for a pass that prepares every listed variant before the game draws (banjo_renut_deko3d.cpp,
+    // PrepareListedVariants). The variant stays in the shader's variant table, so a draw that needs it later neither
+    // compiles nor reads the card. Returns whether the variant is valid; 'compiled' is set when uam had to compile it.
+    bool Deko3DPrepareVariant(RenderDevice *device, RenderShader *shader, const RenderSpecConstant *specConstants,
+                              uint32_t specConstantsCount, bool *compiled);
+    // banjo-nx (2026-11-23): a pixel shader's twin register + 1 (Deko3DShaderUsage::twinRegPlusOne); 0 for none or null.
+    uint32_t Deko3DShaderTwinRegPlusOne(const RenderShader *shader);
+    // banjo-nx (2026-11-23): whether a pixel shader may read gl_FragCoord (Deko3DShaderUsage::readsFragCoord); true for null.
+    bool Deko3DShaderReadsFragCoord(const RenderShader *shader);
     // banjo-nx (2026-10-21, asyncVariants): this thread does not draw (Renut's pipeline prebuild workers): the variants it
     // asks for are compiled after the draws' ones, and only so many wait at a time (the rest when a draw needs them).
     void Deko3DSetBackgroundThread(bool background);
@@ -1106,8 +1141,18 @@ namespace plume {
         bool on = false;
         uint64_t size = 0, used = 0, peak = 0, freeBytes = 0, largestFree = 0, givenBack = 0, refused = 0;
         uint32_t freeRanges = 0, blocks = 0, growths = 0, givebacks = 0;
+        // sasrt-nx 1.0.1 (2026-11-24): the free range at the region's bottom (what Deko3DRegionGiveBack can return to
+        // newlib), and the region's growths and fallbacks refused for the CPU side's reserve (Deko3DSetRegionCpuReserve).
+        uint64_t freeBottom = 0, reserveRefused = 0;
     };
     void Deko3DGpuRegionFigures(Deko3DGpuRegionInfo &out);
+    // sasrt-nx 1.0.1 (2026-11-24, SASRT's docked bad_alloc: the region grew down to newlib's last 32 MB, then the game's
+    // own allocation failed with 0.6 MB of heap left): the room the GPU side leaves to newlib. The region does not lower
+    // newlib's end closer than this above its break, and a GPU block the region could not place does not take newlib's
+    // memory below it either: such a block fails (the memory emergency path, which the governor answers by releasing
+    // textures and stepping the resolution down) where the CPU side's failure is a crash. 32 MB (the old
+    // kRegionNewlibSlack) until set.
+    void Deko3DSetRegionCpuReserve(uint64_t bytes);
     // sasrt-nx (2026-11-09; port 58, for a title's memory governor): the heap's free bytes as the memory-block log lines
     // count them (the free chunks inside what malloc has taken and what sbrk can still give; mallinfo walks every free
     // piece under malloc's lock: 7-21 ms in SASRT's docked race, a cold-path figure).
@@ -1159,6 +1204,9 @@ namespace plume {
     extern std::atomic<int> g_deko3dProvisionalPipelines;
     extern bool g_deko3dProvisionalCount;
     void Deko3DSetProvisionalCount(bool on);
+    // lp3-nx (2026-11-28, shader notice, lp3_overlay.h): uam compiles queued or running now, blocking ones (a draw
+    // or the prebuild waits) included, cache reads not. Any thread.
+    extern std::atomic<int> g_deko3dCompilesInFlight;
     inline bool Deko3DRefreshPipeline(RenderPipeline *pipeline) {
         if (g_deko3dProvisionalCount && g_deko3dProvisionalPipelines.load(std::memory_order_relaxed) == 0)
             return false;  // none is provisional: the answer the pipeline's flag would give
@@ -1232,6 +1280,11 @@ namespace plume {
         // once, as the compile log's "run-time variant" lines (tools/deko3d_variant_cache.py --runtime-log reads both):
         // the variants a DKSH cache made from pipeline lists still lacks. A diagnostic: off by default.
         bool logMisses = false;
+        // S4ep2-XBLA-nx (github.com/FurryLilManChild/S4ep2-XBLA-nx, GPL-3.0, 0.5.1; its 4d08d3da): every uam compile's
+        // "uam: compile N" line with the heap's and the process's free memory, not the first 4 ("a tester's console
+        // crashed inside malloc during one (rex_crash.log), so each compile's memory figures are kept for the next one").
+        // A diagnostic (a line per compile): off by default.
+        bool logEveryCompile = false;
         // The uam thread's core (-1: any) and priority (Horizon: a higher number is a lower priority; 0: unchanged).
         // A thread that waits for a compile lends its priority to the uam thread while it waits.
         int compileCore = -1;
@@ -1366,6 +1419,10 @@ namespace plume {
         // variant does not read (Deko3DShaderVariant::vsInputs) bound as constants: the vertex attribute fetch reads no
         // memory for them.
         bool vsInputMask = false;
+        // asura-nx (v1.0.0; asura_deko3d_vtx_state_dedupe): vertex attribute and buffer state bound only when they differ
+        // from what the list bound last (a memcmp), and the strides setVertexBuffers is given (its inputSlots) in place
+        // of the pipeline's. Off: every bind sent and the pipeline's strides, as before.
+        bool vtxStateChecked = false;
         // sasrt-nx (2026-11-09, sasrt_gpu_exp_sph_no_global_store): an EXPERIMENT: vertex programs loaded with their shader
         // program header's DoesGlobalStore bit (word 0 bit 16) cleared; bit 0 of the value: that bit, bit 1: DoesLoadOrStore
         // (bit 26) too.
@@ -1394,6 +1451,19 @@ namespace plume {
         // LostOdysseyRecomp's profile). Nothing on the CPU reads a descriptor after the epoch: the epoch only decides an
         // invalidate in the list being recorded, and the GPU sees the stores after the submission's system call.
         bool relaxedDescriptorCounters = true;
+        // asura-nx (v1.0.0; asura_deko3d_vtx_slot_bound): a vertex element on slot 16 or above becomes a constant
+        // attribute when a pipeline is made. Off: its bufferId is 16 (DkVtxAttribState.bufferId is 5 bits), a stream
+        // deko3d never configures, as before.
+        bool vtxSlotBound = false;
+        // dmc_devil-nx (e3cbf45e, its #15 / #60 "blendWordsMask"; dmc_deko3d_blend_words_needed): a pipeline's blend group
+        // writes a target's IndependentBlend registers again (blendWords) only when its alpha destination factor differs
+        // from its colour one. deko3d 0.5.0 writes the colour destination factor into FuncAlphaDst; where the two are
+        // the same factor that is already right. The same registers. Off: all targets' again, as before.
+        bool blendWordsNeeded = false;
+        // dmc_devil-nx (its #15 / #60 "srgb dedupe"; dmc_deko3d_srgb_register_kept): the framebuffer sRGB register (0x56E,
+        // which deko3d never writes) written at a framebuffer bind only when the list's last value differs (unknown at
+        // the list's begin). The same register. Off: at every bind, as before.
+        bool srgbRegisterKept = false;
     };
     // sasrt-nx (2026-11-08, Deko3DOptions::dataOnlyInvalidate): plume's own invalidate bit, above deko3d's flags.
     constexpr uint32_t Deko3DDataInvalidate = 1u << 30;

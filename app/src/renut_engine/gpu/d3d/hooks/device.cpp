@@ -36,6 +36,9 @@
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // banjo-nx: CountFenceQuery
 #include "renut_engine/gpu/banjo_renut_checks.h"  // banjo-nx (package 27c): QueueKickFlush
 #include "renut_engine/gpu/banjo_renut_select.h"
+#if defined(__SWITCH__)
+#include "renut_engine/gpu/banjo_renut_deko3d.h"  // S4ep2-XBLA-nx: PrepareListedVariants (Switch builds only)
+#endif
 #include <rex/kernel/xboxkrnl/video.h>
 #include <rex/ppc.h>
 #include <rex/system/xvideo.h>
@@ -148,6 +151,20 @@ constexpr u32 kDeviceOffsetPerfFrequency = 21996;  // katamari-nx: 21588->21560 
 constexpr u32 kDeviceOffsetTitleMinusOne = 23792;  // katamari-nx: 23380->21672 (lp3: 21672->23792)
 // Import slot holding the address of the kernel's VdGlobalDevice variable.
 constexpr u32 kVdGlobalDeviceImportSlot = 0x820009F8;  // lp3: the word 0xFFCAE000 the code reads as lwz 0x9F8(0x82000000)  // katamari-nx: 0x820007F8->0x82000750
+// The device's gamma (+0x3C30 here: red, green, blue, 256 words each) for the display to pick up (StoreGamma; the
+// Swap hook hands it to Video::NoteGameGamma). dmc_devil-nx (527367bb): named once for both (its remap changed the
+// two by hand; this was defined after the Swap hook, which used the literal).
+constexpr u32 kDeviceOffsetGammaRamp = 0x3C30;  // katamari-nx: 0x3A9C->0x3A84 (lp3: 0x3A84->0x3C30)
+// SetScalerParameters' copy of the scaler parameters (14 words; the Swap's crop reads its source rect from it when
+// the game passes none), and the word StoreGamma ORs 2 into when the ramp changes (InitializePresentationParameters
+// sets it to ~0). dmc_devil-nx (527367bb): each named once (its remap changed the Swap's and StoreGamma's by hand).
+constexpr u32 kDeviceOffsetScalerParameters = 0x3730;  // katamari-nx: 0x359C->0x3584 (lp3: 0x3584->0x3730)
+constexpr u32 kDeviceOffsetGammaUpdateFlags = 0x42DC;  // katamari-nx: 0x4144->0x412C (lp3: 0x412C->0x42DC)
+// dmc_devil-nx: the private fields d3d_native.h names too, checked to be one place (equality, not values).
+static_assert(kDeviceOffsetFlags == native::off::Flags);
+static_assert(kDeviceOffsetFlags2 == native::off::Flags1);
+static_assert(kDeviceOffsetFenceCompletion == native::off::FenceCompletion);
+static_assert(kDeviceOffsetSideBuffer == native::off::SideBuffer);
 
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 
@@ -275,7 +292,7 @@ void SetScalerParameters(native::Device d, const be_u32 *scaler) {
     copy[i] = scaler[i];
   copy[6] = copy[10] = scaler[6] ? 3 : 0;
   for (u32 i = 0; i < 14; ++i)
-    d.SetW(0x3730 + i * 4, copy[i]);  // katamari-nx: 0x359C->0x3584 (lp3: 0x3584->0x3730)
+    d.SetW(kDeviceOffsetScalerParameters + i * 4, copy[i]);  // katamari-nx: 0x359C->0x3584
   d.SetB(native::off::Flags2, d.B(native::off::Flags2) | 0x10);
 }
 
@@ -359,7 +376,7 @@ bool InitializePresentationParameters(native::Device d, u32 parameters_va) {
     }
     SetGammaRamp(d, ramp);
   }
-  d.SetW(0x42DC, ~0u);  // katamari-nx: 0x4144->0x412C (lp3: 0x412C->0x42DC)
+  d.SetW(kDeviceOffsetGammaUpdateFlags, ~0u);  // katamari-nx: 0x4144->0x412C
   return true;
 }
 
@@ -402,6 +419,11 @@ void UninitializeDevice(native::Device d) {
 u32 Direct3D_CreateDevice_hook(u32 /*adapter*/, u32 device_type, u32 /*unused*/,
                                u32 behavior_flags, u32 present_parameters,
                                mapped_u32 out_device) {
+#if defined(__SWITCH__)
+  // S4ep2-XBLA-nx (s4ep2_prepare_shaders_list, banjo_renut_deko3d.h): the listed shader variants made ready before the game
+  // draws, on its thread (once; nothing with the key empty). banjo_renut_deko3d.cpp is in the Switch build only.
+  banjo::renut_gpu::deko3d::PrepareListedVariants();
+#endif
   if (out_device)
     *out_device = 0u;
 
@@ -455,8 +477,9 @@ u32 Direct3D_CreateDevice_hook(u32 /*adapter*/, u32 device_type, u32 /*unused*/,
     if (!(behavior_flags & 0x100) && !(behavior_flags & 0x3F000000))
       behavior_flags |= 0xC000000;
     WriteU32(bytes, d3d::kDeviceOffsetBehaviorFlags, behavior_flags);
-    WriteU32(bytes, 21968, 0xFFFFFFFFu);  // katamari-nx: 21560->21532 (lp3: 21532->21968)
-    WriteU32(bytes, 21972, 0xFFFFFFFFu);  // katamari-nx: 21564->21536 (lp3: 21536->21972)
+    // dmc_devil-nx (527367bb): kDeviceOffsetsMinusOne's first two (21532, 21536), not copies of them.
+    WriteU32(bytes, kDeviceOffsetsMinusOne[0], 0xFFFFFFFFu);  // katamari-nx: 21560->21532
+    WriteU32(bytes, kDeviceOffsetsMinusOne[1], 0xFFFFFFFFu);  // katamari-nx: 21564->21536
   } else {
     for (u32 offset : kDeviceOffsetsMinusOne)
       WriteU32(bytes, offset, 0xFFFFFFFFu);
@@ -956,7 +979,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
     banjo::renut_gpu::checks::QueueKickFlush();
     KickFence(device);
     // banjo-nx (2026-10-20, banjo_renut_game_gamma): the device's gamma ramp (StoreGamma's +0x3A9C) for the present.
-    Video::NoteGameGamma(device + 0x3C30, g_gamma_piecewise);  // katamari-nx: 0x3A9C->0x3A84; halo3-nx: the form (lp3: 0x3A84->0x3C30)
+    Video::NoteGameGamma(device + kDeviceOffsetGammaRamp, g_gamma_piecewise);  // katamari-nx: 0x3A9C->0x3A84; halo3-nx: the form
   }
 
   // Port 161 (from fnxf_xiii, its note of 2026-11-05; banjo_renut_bookkeeping_after_present): the frame's bookkeeping
@@ -971,7 +994,8 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
   std::array<i32, 4> scaler{};
   if (crop) {
     const be_u32 *p = parameters ? GuestPtr<const be_u32>(parameters)
-                                 : (device_va ? GuestPtr<const be_u32>(device_va + 0x3730) : nullptr);
+                                 : (device_va ? GuestPtr<const be_u32>(device_va + kDeviceOffsetScalerParameters)
+                                              : nullptr);
     if (p)
       for (int i = 0; i < 4; ++i)
         scaler[i] = i32(u32(p[i]));
@@ -1199,9 +1223,8 @@ std::array<u16, 1024> GammaTable(bool inverse) {
   return table;
 }
 
-// The device's gamma (+0x3A9C, red, green, blue: 256 words each) for the
-// display to pick up; the renderer presents without it.
-constexpr u32 kDeviceOffsetGammaRamp = 0x3C30;  // katamari-nx: 0x3A9C->0x3A84 (lp3: 0x3A84->0x3C30)
+// The device's gamma (kDeviceOffsetGammaRamp, with the device's other offsets above: red, green, blue, 256 words
+// each) for the display to pick up; the renderer presents without it.
 
 void StoreGamma(native::Device d, const be_u16 (&corrected)[768]) {
   if (std::memcmp(corrected, d.bytes + kDeviceOffsetGammaRamp, sizeof(corrected)) == 0)
@@ -1216,7 +1239,7 @@ void StoreGamma(native::Device d, const be_u16 (&corrected)[768]) {
     d.SetW(0x5F30, d.W(0x5F30) | 0x80000000u);  // katamari-nx: 0x5D94->0x56E8, 0x5D94->0x56E8 (lp3: 0x56E8->0x5F30, 0x56E8->0x5F30)
   }
   std::memcpy(d.bytes + kDeviceOffsetGammaRamp, corrected, sizeof(corrected));
-  d.SetW(0x42DC, d.W(0x42DC) | 2);  // katamari-nx: 0x4144->0x412C, 0x4144->0x412C (lp3: 0x412C->0x42DC, 0x412C->0x42DC)
+  d.SetW(kDeviceOffsetGammaUpdateFlags, d.W(kDeviceOffsetGammaUpdateFlags) | 2);  // katamari-nx: 0x4144->0x412C
 }
 
 // D3DDevice_SetGammaRamp's work: the ramp (D3DGAMMARAMP, 3 x 256 words)
@@ -1266,8 +1289,10 @@ void D3DDevice_SetGammaRamp_hook(u32 device_va, u32 ramp_va) {
 }
 
 // Port 173 (from rehatched-nx, its commit 9d93d896): XDK 2.0.9407 (and 11164, docs/xdk-notes.md) keeps the Flags
-// argument, (D3DDevice*, DWORD Flags, ramp): the two-argument hooks would read Flags as the ramp's address. Not bound
-// here (Katamari's build dropped Flags); a port at such an XDK binds these at the two functions' addresses in place of
+// argument, (D3DDevice*, DWORD Flags, ramp): the two-argument hooks would read Flags as the ramp's address. ilomilo-nx
+// (2026-11-25): XDK 2.0.5632 keeps it too: Katamari's SetGammaRamp sub_824DE218 and SetPWLGamma sub_824DE2F8 both begin
+// mr r31,r3; mr r4,r5; li r5,0 (the ramp is r5), so the base binds these forms
+// (renut-ultimate port 286); a port at any XDK checks its own and binds these at the two functions' addresses in place of
 // the two-argument hooks (BANJO_RENUT_HOOK(sub_<address>, D3DDevice_SetGammaRamp_flags_hook), and the PWL one).
 void D3DDevice_SetGammaRamp_hook(u32 device_va, u32 ramp_va);
 void D3DDevice_SetPWLGamma_hook(u32 device_va, u32 pwl_va);

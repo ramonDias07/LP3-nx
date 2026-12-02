@@ -34,13 +34,18 @@ std::string SnapshotDeltaReport();
 void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_index_bytes);
 
 // A Begin*Vertices draw whose 'bytes' of vertices the game writes to 'scratch'
-// after the call.
-void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes);
+// after the call (and optionally 'index_bytes' of indices to 'index_scratch'; asura-nx).
+void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes,
+                       const u8 *index_scratch = nullptr, u32 index_bytes = 0);
 
 // Queues the device's Begin*Vertices draw with its vertices as they are now,
 // and copies those of one it recorded into a command buffer. Every hook calls
 // this first for its device.
 void FlushDeferredVertices(u32 device_va);
+
+// lp3-nx (2026-11-28, docs/diag/t41-begin-indexed-vertices.md): D3DDevice_EndIndexedVertices (d3d/hooks/state.cpp): queues
+// the BeginIndexedVertices draw this thread opened on 'device_va' (d3d/hooks/draw.cpp), its data written by now.
+void EndIndexedVerticesQueue(u32 device_va);
 
 void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float color[4], float depth,
                 u32 stencil);

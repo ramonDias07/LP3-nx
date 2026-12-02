@@ -1,0 +1,221 @@
+# lp3-nx bench: + and - together > Tests tab (L/R) > A starts the selected test; A on the tab again stops it.
+# Live tests only: play normally in one spot. Each step sets its values, settles, measures; ABAB...A; all restored.
+[[test]]
+id = 1
+name = "FLARE VEIL SKIP"
+help = "LENS FLARE VEIL 2798DBD4 + E5C7F46D DRAWN / DROPPED. STAND FACING THE RIG'S LAMPS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_skip_flare_veil = false }, { lp3_renut_skip_flare_veil = true }]
+
+[[test]]
+id = 2
+name = "OCCLUSION BUDGET 400 / 50"
+help = "OCCLUSION WAIT BUDGET 400 MS/S (TODAY) AGAINST 50 MS/S."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_budget_ms = 400 }, { lp3_renut_occlusion_budget_ms = 50 }]
+
+[[test]]
+id = 3
+name = "OCCLUSION BOX PATH"
+help = "GUEST OCCLUSION BOXES (T28) ON / OFF."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_guest_box = true }, { lp3_renut_occlusion_guest_box = false }]
+
+[[test]]
+id = 4
+name = "ARM MENU SCENE END"
+help = "CLOSE THIS MENU, OPEN THE ARM MENU IN THE FIRST SECONDS. T29 SCENE-END FIX ON / OFF."
+live = true
+window_s = 15
+settle_s = 4
+repeat = 3
+steps = [{ lp3_renut_scene_end = true }, { lp3_renut_scene_end = false }]
+
+[[test]]
+id = 5
+name = "BOX LAG 4 / 0"
+help = "OWN-BOX LAGGED COUNT (FLARES HIDDEN BEHIND THINGS) ON / OFF. STAND WHERE A LAMP SHINES THROUGH A BODY OR WALL."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_box_lag_frames = 4 }, { lp3_renut_occlusion_box_lag_frames = 0 }]
+
+[[test]]
+id = 6
+name = "FLARE CULL ZERO"
+help = "LENS FLARE DRAWS OF ZERO OUTPUT DRAWN / DROPPED (EXACT). FACE THE RIG'S LAMPS, ALSO WITH A LAMP HIDDEN."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_flare_cull = 0 }, { lp3_renut_flare_cull = 1 }]
+
+[[test]]
+id = 7
+name = "FLARE CULL 1/8192 1/1024"
+help = "FLARES UNDER A BOUND DROPPED: OFF, 8/65536, 64/65536. FACE THE RIG'S LAMPS. TAKE A SCREENSHOT IN EACH STEP."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_flare_cull = 0 }, { lp3_renut_flare_cull = 2, lp3_renut_flare_cull_min_q16 = 8 }, { lp3_renut_flare_cull = 2, lp3_renut_flare_cull_min_q16 = 64 }]
+
+[[test]]
+id = 8
+name = "BOX LAG SIZE 64 / 1024 / ANY"
+help = "LAMPS HIDDEN BEHIND THE PLAYER OR A WALL. TAKE A SCREENSHOT IN EACH STEP; WATCH FOR POPPING OF WALLS OR ROCKS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_box_lag_pixels = 64 }, { lp3_renut_occlusion_box_lag_pixels = 1024 }, { lp3_renut_occlusion_box_lag_pixels = 0 }]
+
+[[test]]
+id = 9
+name = "FLARE HALF 0 / 1 / 2"
+help = "FACE THE RIG'S LAMPS. TAKE A SCREENSHOT IN EACH STEP: FLARES SOFTER IS OK, MISSING OR BLOCKY IS NOT."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_flare_half = 0 }, { lp3_renut_flare_half = 1 }, { lp3_renut_flare_half = 2 }]
+
+[[test]]
+id = 10
+name = "BOX LAG AGE 4 / 8 / 30"
+help = "LAMPS HIDDEN BEHIND THE PLAYER. WATCH FOR GLOW FLASHING ON HIS BACK; SCREENSHOT WHEN IT FLASHES."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_box_lag_frames = 4, lp3_renut_occlusion_box_lag_pixels = 64 }, { lp3_renut_occlusion_box_lag_frames = 8, lp3_renut_occlusion_box_lag_pixels = 0 }, { lp3_renut_occlusion_box_lag_frames = 30, lp3_renut_occlusion_box_lag_pixels = 0 }]
+
+[[test]]
+id = 11
+name = "SMALL UNFLOOR 0 / 256 / 4096"
+help = "LIGHTS UP CLOSE AND WHILE TURNING. WATCH FOR GLOW LEAKING THROUGH BODIES; ALSO WATCH FOR OBJECTS VANISHING; SCREENSHOT WHEN EITHER HAPPENS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_small_unfloor_pixels = 0 }, { lp3_renut_occlusion_small_unfloor_pixels = 256 }, { lp3_renut_occlusion_small_unfloor_pixels = 4096 }]
+
+[[test]]
+id = 12
+name = "BOX FUZZY 0 / 256 / ANY"
+help = "ROBOT LIGHTS NEAR THE PLAYER, TURNING. WATCH FOR LIGHT STREAKS OVER THE PLAYER; ALSO WATCH FOR OBJECTS VANISHING; SCREENSHOT WHEN EITHER HAPPENS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_box_fuzzy_pixels = 0 }, { lp3_renut_occlusion_box_fuzzy_pixels = 256 }, { lp3_renut_occlusion_box_fuzzy_pixels = 1000000 }]
+
+[[test]]
+id = 13
+name = "OCCLUSION EARLY SUBMIT 0 / 1"
+help = "IN A FIGHT OR FACING THE ROBOT. JUST PLAY; WATCH FOR BROKEN OR FLICKERING GEOMETRY."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_occlusion_early_submit = false }, { lp3_renut_occlusion_early_submit = true }]
+
+[[test]]
+id = 14
+name = "UE3 DISTORTION 1 / 0"
+help = "IN A FIGHT WITH EXPLOSIONS. WATCH THE HEAT HAZE AROUND BLASTS; SCREENSHOT IF IT LOOKS WRONG."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_ue3_distortion = true }, { lp3_ue3_distortion = false }]
+
+[[test]]
+id = 15
+name = "UE3 SHADOW FILTER BIAS 0 / -1"
+help = "IN A FIGHT. WATCH SHADOW EDGES; THE FIRST USE MAY COMPILE A SHADER (A SHORT STALL)."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_ue3_shadow_filter_bias = 0 }, { lp3_ue3_shadow_filter_bias = -1 }]
+
+[[test]]
+id = 16
+name = "UE3 PARTICLE LOD BIAS 0 / 1 / 2"
+help = "IN A FIGHT WITH EXPLOSIONS. TAKE A SCREENSHOT IN EACH STEP: THINNER EXPLOSIONS ARE THE COST."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_ue3_particle_lod_bias = 0 }, { lp3_ue3_particle_lod_bias = 1 }, { lp3_ue3_particle_lod_bias = 2 }]
+
+[[test]]
+id = 17
+name = "UE3 DRAW DISTANCE 100 / 75"
+help = "FACE A WIDE VIEW. WATCH FOR OBJECTS POPPING IN CLOSE; SCREENSHOT WHEN IT HAPPENS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_ue3_draw_distance_scale = 100 }, { lp3_ue3_draw_distance_scale = 75 }]
+
+[[test]]
+id = 18
+name = "UE3 DOWNSAMPLE TRANSLUCENCY 0 / 1"
+help = "IN A FIGHT WITH EXPLOSIONS. SCREENSHOT EACH STEP: SOFT OR BLOCKY PARTICLES, HALOS, PARTICLES THROUGH WALLS, FLARES, DOF EDGES. THE FIRST ON MAY COMPILE 2 SHADERS."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_ue3_downsample_translucency = 0 }, { lp3_ue3_downsample_translucency = 1 }]
+
+[[test]]
+id = 19
+name = "PARTICLE ALPHA DISCARD OFF / ON"
+help = "IN A FIGHT WITH EXPLOSIONS. SCREENSHOT EACH STEP: THE EDGES OF SMOKE AND FIRE SHOULD LOOK THE SAME."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_particle_alpha_discard = "" }, { lp3_renut_particle_alpha_discard = "71C2592770E01E4C,0F379F0AD0327CCC" }]
+
+[[test]]
+id = 20
+name = "RESOLVE COPIES 0 / 3"
+help = "STAND STILL IN A HEAVY LIT SCENE WITH LAMPS. SCREENSHOT EACH STEP: LIGHTS, SHADOWS, DOF, BLOOM AND HAZE MUST LOOK THE SAME."
+live = true
+window_s = 20
+settle_s = 3
+repeat = 3
+steps = [{ lp3_renut_resolve_copies = 0 }, { lp3_renut_resolve_copies = 3 }]
+
+[[test]]
+id = 21
+name = "DYNAMIC RESOLUTION OFF / ON (540-486, 32 ms)"
+help = "IN A HEAVY SCENE. SCREENSHOT EACH STEP: THE ON STEP RENDERS 540 DOWN TO 486 LINES BY GPU TIME. WATCH FOR FLICKER, STRETCHED UI OR HITCHES AT EACH SWITCH."
+live = true
+window_s = 5
+settle_s = 3
+repeat = 6
+steps = [{ banjo_renut_dynamic_resolution_handheld = false }, { banjo_renut_dynamic_resolution_handheld = true, banjo_renut_dynamic_handheld_low = 486, banjo_renut_dynamic_handheld_high = 540, banjo_renut_dynamic_gpu_ms = 32 }]
+
+[[test]]
+id = 22
+name = "SHADOW FADE 100 / 200 / 400"
+help = "SHORT STEPS (5 S), CYCLING 100/200/400 FOR ~2 MIN: START IT BEFORE A FIGHT AND KEEP PLAYING. SCREENSHOT EACH STEP: AT 200 AND 400 THE SHADOWS OF SMALL OR DISTANT OBJECTS FADE OUT EARLIER. WATCH FOR SHADOWS POPPING."
+live = true
+window_s = 4
+settle_s = 1
+repeat = 8
+steps = [{ lp3_ue3_shadow_fade_pct = 100 }, { lp3_ue3_shadow_fade_pct = 200 }, { lp3_ue3_shadow_fade_pct = 400 }]

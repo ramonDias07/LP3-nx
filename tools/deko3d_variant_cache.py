@@ -28,7 +28,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
-TAG = b'uam110-sw8-bnx4\0'  # banjo_renut_deko3d.cpp kCacheTag (16 bytes with its terminator)
+TAG = b'uam110-sw8-bnx5\0'  # banjo_renut_deko3d.cpp kCacheTag (16 bytes with its terminator)
 DEFINE_RE = re.compile(r'#define SPIRV_CROSS_CONSTANT_ID_(\d+) (\S+)')
 
 
@@ -69,19 +69,40 @@ def variant_text(glsl, defines):
     return glsl[:nl + 1] + defines + glsl[nl + 1:]
 
 
+import threading
+
+THREAD_DIRS = {}
+THREAD_LOCK = threading.Lock()
+
+def get_thread_dir():
+    tid = threading.get_ident()
+    with THREAD_LOCK:
+        if tid not in THREAD_DIRS:
+            base = os.environ.get('TEMP') or tempfile.gettempdir()
+            td = os.path.join(base, f'uam_worker_{os.getpid()}_{tid}')  # renut-ultimate: per process too
+            os.makedirs(td, exist_ok=True)
+            THREAD_DIRS[tid] = td
+        return THREAD_DIRS[tid]
+
+
 def compile_one(item):
     key, stage, text = item
     if callable(text):
         text = text()
-    with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, 'v.glsl')
-        out = os.path.join(tmp, 'v.dksh')
-        with open(src, 'wb') as f:
-            f.write(text)
-        r = subprocess.run([UAM, '-s', stage, '-o', out, src], capture_output=True, text=True)
-        if r.returncode != 0 or not os.path.isfile(out):
-            return key, None, (r.stdout + r.stderr).strip()[:300]
-        return key, open(out, 'rb').read(), ''
+    tmp = get_thread_dir()
+    src = os.path.join(tmp, 'v.glsl')
+    out = os.path.join(tmp, 'v.dksh')
+    try:
+        if os.path.isfile(out):
+            os.remove(out)
+    except OSError:
+        pass
+    with open(src, 'wb') as f:
+        f.write(text)
+    r = subprocess.run([UAM, '-s', stage, '-o', out, src], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(out):
+        return key, None, (r.stdout + r.stderr).strip()[:300]
+    return key, open(out, 'rb').read(), ''
 
 
 def read_cache(path):
@@ -117,8 +138,26 @@ def read_cache(path):
 # bytes on, from 192: every specialised variant it made since the GPU rounds had 926, 932-944 from the next word, and
 # the console compiled the ones it drew; checked against the console's list 1109b: 208 holds the plain-fetch masks).
 # Version 7: sasrt_words[20] (constants 950-957 from [12]-[15], 958-973 from [16]-[19]).
-LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296}
+# lp3-nx (2026-11-25): version 8, sasrt_words[24] (constants 978-985 from [20]-[23]: fetch constants 8-15's conversion
+# words, render/draw.cpp SasrtSpecWordsOf).
+LIST_KEY_SIZES = {3: 184, 4: 192, 5: 216, 6: 264, 7: 296, 8: 312}
 OFF_SASRT_WORDS = 212
+
+
+def fc_id(r):
+    """Fetch constant r's conversion word constant (r < 16), as tools/deko3d_glsl_opt.py fc_id and render/pipeline.cpp
+    give it: 950 + r for r < 8, 978 + (r - 8) for 8-15."""
+    return 950 + r if r < 8 else 978 + (r - 8)
+
+
+def is_conv(cid):
+    """A fetch conversion word constant (sasrt_gpu_fetch_conversion_spec): 950-957 or 978-985."""
+    return 950 <= cid <= 957 or 978 <= cid <= 985
+
+
+def is_exp3(cid):
+    """A 3D or cube exponent constant (sasrt_gpu_fetch_exp_3d_spec): 958-973."""
+    return 958 <= cid <= 973
 LIST_KEY_SIZE = 184
 OFF_BOOL_MASK, OFF_BOOL_VALUES, OFF_BLEND_SKIP, OFF_OUTPUT_TRIM, OFF_ALPHA_FUNC = 108, 140, 172, 176, 180
 OFF_FETCH_TYPES, OFF_TESS_KIND, OFF_FETCH_PAD = 188, 204, 208
@@ -262,6 +301,46 @@ def sasrt_guess(hashes, spec):
     return g
 
 
+# dmc_devil-nx (517b4928, DMC-11: "Both spec and generic tail carry 924/925/927"): the generic pipeline a specialised key
+# draws with until its own is built (render/pipeline.cpp GetPipelineSlow) is the key with its bools, alpha function, fetch
+# types, tess kind, fetch pad and spec words cleared, but its reserved word kept and, with asura_renut_generic_keeps_clamps
+# (off by default since port 390), sasrt_words[7] bits 28-31 and 16 (and 24-27 with dmc_renut_target_wide_alpha). Build()
+# so gives it 924, 925 / 927,
+# 929 and 990 as the specialised key's, which the tail below has none of: the console compiled those generic variants as
+# it went. Each such generic is made too, beside the base's tail (nothing the tool made before is left out), and 927 has
+# Build()'s value (2 for asura-nx's fixed16 bit 16; 1 before). DMC_VARIANT_GENERIC_TARGETS=0: as before;
+# DMC_VARIANT_GENERIC_CLAMPS=1: for a game that turns asura_renut_generic_keeps_clamps on (port 390: off by default, so
+# the clamped generics are left out unless asked for; they were made by default before).
+GENERIC_TARGETS = os.environ.get('DMC_VARIANT_GENERIC_TARGETS', '1') != '0'
+GENERIC_KEPT7 = 0xFF010000 if os.environ.get('DMC_VARIANT_GENERIC_CLAMPS', '0') == '1' else 0
+
+
+def target_bias_927(sw7):
+    """render/pipeline.cpp Build()'s constant 927 beside 925 (blur_renut_target_bias_rgb, on): 2 with asura-nx's fixed16
+    bit (sasrt_words[7] bit 16), 1 | the wide-alpha targets << 4 (bits 24-27, dmc_renut_target_wide_alpha), else 1."""
+    if sw7 & 0x10000:
+        return 2
+    if sw7 & 0x0F000000:
+        return 1 | (((sw7 >> 24) & 0xF) << 4)
+    return 1
+
+
+def generic_of(tail, ps, reserved, no_clip, sw7, kept7=None):
+    """The generic pipeline's constants (GetPipelineSlow), from the tail (900, 901 and the flags) and what it keeps."""
+    kept = sw7 & (GENERIC_KEPT7 if kept7 is None else kept7)
+    g = dict(tail)
+    if ps and (reserved >> 4) & 0xF:
+        g[924] = (reserved >> 4) & 0xF
+    if ps and reserved >> 8:
+        g[925] = reserved >> 8
+        g[927] = target_bias_927(kept)
+    if ps and kept >> 28:
+        g[990] = kept >> 28
+    if no_clip:
+        g[929] = 0
+    return g
+
+
 def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
     """blend_skip_on: keep the keys' blend skip (constant 900); off (Renut's renderer since package 30,
     banjo_renut_blend_skip) the pipelines are built without it, whatever the list recorded. alpha_guess: the
@@ -269,7 +348,7 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
     data = open(path, 'rb').read()
     magic, version, key_size, streams = struct.unpack_from('<4sIII', data, 0)
     if magic != b'RNPL' or LIST_KEY_SIZES.get(version) != key_size:
-        sys.exit(f'deko3d_variant_cache: {path}: not a version 3, 4 or 5 pipeline list ({magic}, {version}, {key_size})')
+        sys.exit(f'deko3d_variant_cache: {path}: not a version 3-8 pipeline list ({magic}, {version}, {key_size})')
     at = 16
     out = []
     while at + 4 <= len(data):
@@ -284,8 +363,9 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
         alpha_func = struct.unpack_from('<I', data, at + OFF_ALPHA_FUNC)[0] if version >= 4 else 0
         fetch_types = struct.unpack_from('<4I', data, at + OFF_FETCH_TYPES) if version >= 5 else (0, 0, 0, 0)
         tess_kind = struct.unpack_from('<I', data, at + OFF_TESS_KIND)[0] if version >= 5 else 0
-        sw = struct.unpack_from('<20I', data, at + OFF_SASRT_WORDS) if version >= 7 else (
-            struct.unpack_from('<12I', data, at + OFF_SASRT_WORDS) + (0,) * 8 if version >= 6 else (0,) * 20)  # sasrt-nx
+        # sasrt-nx; lp3-nx (2026-11-25): 24 words from version 8 on, the words a list before it lacks as 0
+        nsw = 24 if version >= 8 else 20 if version >= 7 else 12 if version >= 6 else 0
+        sw = struct.unpack_from(f'<{nsw}I', data, at + OFF_SASRT_WORDS) + (0,) * (24 - nsw)
         # sasrt-nx (2026-11-08, sasrt_gpu_plain_fetches): the key's word after tess_kind (fetch_pad), constant 926
         plain = struct.unpack_from('<I', data, at + OFF_FETCH_PAD)[0] if version >= 5 else 0
         # sasrt-nx (2026-11-08, sasrt_gpu_clip_spec): the key's reserved word (after alpha_func), bit 3 clear: the draw
@@ -338,6 +418,11 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
         if plain and ps:
             spec[926] = plain
         if ps:  # sasrt-nx (2026-11-09, sasrt_gpu_fetch_conversion_spec): constants 950-957
+            # lp3-nx (2026-11-25): and 978-985 for fetch constants 8-15 ([20]-[23]), as render/pipeline.cpp gives them
+            for r in range(8, 16):
+                field = (sw[16 + r // 2] >> (16 * (r & 1))) & 0xFFFF
+                if field & 0x8000:
+                    spec[fc_id(r)] = field
             for r in range(8):
                 field = (sw[12 + r // 2] >> (16 * (r & 1))) & 0xFFFF
                 if field & 0x8000:
@@ -357,7 +442,7 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
             spec[924] = (reserved >> 4) & 0xF
         if ps and reserved >> 8:
             spec[925] = reserved >> 8
-            spec[927] = 1
+            spec[927] = target_bias_927(sw[7]) if GENERIC_TARGETS else 1  # dmc_devil-nx: Build()'s value
         for w in range(8):
             for b in range(32):
                 if mask[w] >> b & 1:
@@ -368,14 +453,22 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
             # sasrt-nx (2026-11-08): the same pipeline with sasrt_gpu_clip_spec off (its A/B's off half, the round-off
             # configs): the vertex shader keeps its clip distance
             out.append((hashes, {k: v for k, v in spec.items() if k != 929}))
-        if ps and any(950 <= k <= 973 for k in spec):
+        if ps and any(is_conv(k) or is_exp3(k) for k in spec):
             # sasrt-nx (2026-11-09, the fifth round): the same pipeline with sasrt_gpu_fetch_conversion_spec and
-            # sasrt_gpu_fetch_exp_3d_spec off (their A/B's off halves), and with each alone on
-            out.append((hashes, {k: v for k, v in spec.items() if not 950 <= k <= 973}))
-            out.append((hashes, {k: v for k, v in spec.items() if not 958 <= k <= 973}))
-            out.append((hashes, {k: v for k, v in spec.items() if not 950 <= k <= 957}))
+            # sasrt_gpu_fetch_exp_3d_spec off (their A/B's off halves), and with each alone on (lp3-nx, 2026-11-25: the
+            # conversion words are 950-957 and 978-985)
+            out.append((hashes, {k: v for k, v in spec.items() if not (is_conv(k) or is_exp3(k))}))
+            out.append((hashes, {k: v for k, v in spec.items() if not is_exp3(k)}))
+            out.append((hashes, {k: v for k, v in spec.items() if not is_conv(k)}))
         if any(mask) or alpha_func or tess_kind or any(fetch_types) or plain or no_clip or any(sw):
             out.append((hashes, tail))  # the generic pipeline a specialised key draws with until it is built
+        # dmc_devil-nx (GENERIC_TARGETS): that generic as Build() makes it, for a key render/pipeline.cpp Specialised()
+        # calls specialised (the kept word-7 bits are not a specialisation), when it differs from the tail
+        if GENERIC_TARGETS and (any(mask) or alpha_func or tess_kind or any(fetch_types) or plain or
+                                any((w & ~GENERIC_KEPT7) if k == 7 else w for k, w in enumerate(sw))):
+            generic = generic_of(tail, ps, reserved, no_clip, sw[7])
+            if generic != tail:
+                out.append((hashes, generic))
         made = [spec]
         if not alpha_func and ps:
             for guess in alpha_guess:
@@ -405,16 +498,18 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
         # 926 (sasrt_gpu_one_x: 1x targets, scale code 0). For a plain fetch (its bit in 926) those words are exactly
         # 0x8000 and 0x80 (no gamma, signs or exponent: what makes it plain), so for each 926 guess the variant with
         # them, and the same with bit 31. The shader's own declarations drop the words it does not have.
-        if ROUND_GUESS and ps and not any(950 <= k <= 973 for k in spec):
+        # lp3-nx (2026-11-25): fetch constants 8-15's conversion words too (978-985; no 3D / cube exponent words there).
+        if ROUND_GUESS and ps and not any(is_conv(k) or is_exp3(k) for k in spec):
             masks = {m for m in (guess_mask, guess_mask | vs_mask if guess_mask else 0, plain,
                                  plain | vs_mask if plain else 0) if m}
             for m in masks:
                 words = {}
-                for r in range(8):
+                for r in range(16):
                     if m >> r & 1:
-                        words[950 + r] = 0x8000
-                        words[958 + r] = 0x80
-                        words[966 + r] = 0x80
+                        words[fc_id(r)] = 0x8000
+                        if r < 8:
+                            words[958 + r] = 0x80
+                            words[966 + r] = 0x80
                 for s in made:
                     out.append((hashes, {**s, **words, 926: m & 0x7FFFFFFF}))
                     out.append((hashes, {**s, **words, 926: (m & 0x7FFFFFFF) | 0x80000000}))
@@ -578,8 +673,9 @@ def main():
                 if at + 1 < len(parts) and parts[at + 1].isdigit():
                     spec[FLAG_GS] = int(parts[at + 1])
             pipelines.append(((parts[1], parts[3]), spec))
-    if not pipelines and not a.generic:
-        sys.exit('deko3d_variant_cache: no pipelines (--list or --variants)')
+    # banjo-nx (2026-11-22): --runtime-log alone is enough (a small cache of a level's misses, appended to the card's).
+    if not pipelines and not a.generic and not a.runtime_log:
+        sys.exit('deko3d_variant_cache: no pipelines (--list, --variants or --runtime-log)')
 
     todo = {}
 

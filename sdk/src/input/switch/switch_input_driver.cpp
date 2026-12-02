@@ -86,6 +86,13 @@ REXCVAR_DEFINE_STRING(input_menu_combo, "PLUS+MINUS", "Input",
                       "held, its other buttons do not reach the game; a combination with none of them (PLUS+MINUS) is "
                       "kept from the game once all its buttons are down");
 
+// asura-nx (v1.0.0): while the whole game-menu combo is held, none of its buttons reach the game (a combo with fewer than
+// two of L, R, ZL and ZR, PLUS+MINUS for example, reached it while it opened the menu). false: only blur-nx's shoulder
+// rule below, as before.
+REXCVAR_DEFINE_BOOL(asura_input_menu_combo_whole_hidden, true, "Input",
+                    "While every button of input_menu_combo is held, none of them reach the game (asura-nx). false: "
+                    "only the shoulder rule (two or more of L, R, ZL, ZR held first), as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Single Joy-Cons (one per player, for multiplayer) are held sideways: the system is told so (it then turns the
 // stick for that grip), and the four buttons under the player's right thumb become the face buttons. SL and SR are
 // the triggers (ZL / ZR), the minus or plus button is Start, the stick is the left
@@ -116,6 +123,13 @@ REXCVAR_DEFINE_INT32(input_switch_disconnect_grace_ms, 1000, "Input",
                      "the game is told it is gone (a Bluetooth hiccup or a layout change clears in well under a "
                      "second); a controller that connects meanwhile (the handheld's Joy-Cons taken off, a new pad) ends "
                      "it at once. 0: reported at once, as before");
+// ilomilo-nx (2026-11-25, the user's console: in ilomilo's multiplayer player 1's controller was "not signed in", player
+// 2's could start it): by connection order, a controller that connected or woke after another was a later player than
+// its lights say, and only player 1 has the profile.
+REXCVAR_DEFINE_BOOL(input_switch_player_numbers, true, "Input",
+                    "The Switch's controllers are the players the Switch numbers them (the handheld and No1 player 1, "
+                    "No2 player 2, ...: the number on the controller's lights, which the controller applet changes), "
+                    "whenever they connected. false: by connection order (the first to connect is player 1), as before");
 
 // Route recording for unattended test runs: the game's own pad input, written and played back here.
 // MINUS on pad 1 marks the start (and, while recording, the end), so the load time before the route does not
@@ -124,6 +138,10 @@ REXCVAR_DEFINE_STRING(input_record, "", "Input",
                       "Record pad 1 to this file (e.g. sdmc:/switch/banjo-nx/route.tsv) between two MINUS presses");
 REXCVAR_DEFINE_STRING(input_play, "", "Input",
                       "Play this recorded file (input_record) back as pad 1, starting at the next MINUS press");
+
+// S4ep2-XBLA-nx (its ab828155, after its 0.5.1): the frame capture button (both sticks in, L3 + R3), set by the app with
+// s4ep2_capture_combo (app/src/renut_app.h); null: the combo is not looked at.
+void (*rex_switch_capture_combo)() = nullptr;
 
 namespace rex::ui {
 // rex/ui/overlay/debug_overlay.h (not included here because it pulls in ImGui).
@@ -877,6 +895,9 @@ void SwitchInputDriver::Poll(size_t index) {
   {
     constexpr uint64_t kHeldFirst = HidNpadButton_L | HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR;
     const uint64_t combo = g_game_menu_combo.load(std::memory_order_relaxed);
+    static const bool whole_hidden = REXCVAR_GET(asura_input_menu_combo_whole_hidden);  // asura-nx
+    if (whole_hidden && combo != 0 && (held & combo) == combo)
+      held &= ~combo;
     const uint64_t first = combo & kHeldFirst;
     if (std::popcount(first) >= 2 && (held & first) == first)
       held &= ~(combo & ~first);
@@ -975,7 +996,20 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   auto notify_chord = [this](int chord) {
     const ChordHook hook = g_chord_hook.load(std::memory_order_acquire);
     if (!hook) return;
-    auto run = [hook, chord] { hook(chord); };
+    // lp3-nx (2026-11-25): the press time, so the UI thread's queue delay shows in the log when it is long.
+    const auto posted = std::chrono::steady_clock::now();
+    auto run = [hook, chord, posted] {
+      const auto late_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - posted).count();
+      if (late_ms > 250) {
+        const char* const name = chord == kChordQuickMenu      ? "quick menu"
+                                 : chord == kChordAdvancedMenu ? "advanced menu"
+                                 : chord == kChordCapture      ? "capture"
+                                                               : "unknown";
+        REXLOG_INFO("[input] chord {} handled {} ms after the press (UI thread queue)", name, late_ms);
+      }
+      hook(chord);
+    };
     rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
     if (!window || !window->app_context().CallInUIThread(run)) {
       run();
@@ -1013,6 +1047,23 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       if (kShortcuts[i].button == HidNpadButton_Right) notify_chord(kChordAdvancedMenu);  // L + R + Right
     }
     slot.menu_shortcuts = now ? (slot.menu_shortcuts | bit) : (slot.menu_shortcuts & ~bit);
+  }
+
+  /*
+   * S4ep2-XBLA-nx (2026-11-22, its tester: a frame capture on a button, not through a menu, whose opening and closing
+   * reach the game as presses): both sticks pressed in together (L3 + R3) asks the app for a frame capture, on the next
+   * frame. Only with the app's hook set (s4ep2_capture_combo); the presses still reach the game.
+   */
+  if (rex_switch_capture_combo) [[unlikely]] {
+    const uint64_t kBitCapture = uint64_t(1) << 20;  // a bit no other shortcut uses
+    constexpr uint64_t kSticks = HidNpadButton_StickL | HidNpadButton_StickR;
+    const bool now = (held & kSticks) == kSticks;
+    const bool before = (slot.menu_shortcuts & kBitCapture) != 0;
+    if (now && !before) {
+      rex_switch_capture_combo();
+      REXLOG_INFO("menu shortcut: frame capture (L3 + R3)");
+    }
+    slot.menu_shortcuts = now ? (slot.menu_shortcuts | kBitCapture) : (slot.menu_shortcuts & ~kBitCapture);
   }
 
   /*
@@ -1063,7 +1114,13 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   int64_t game_menu_prev_ms = game_menu_last_ms.load(std::memory_order_relaxed);
   if (game_menu_now && !game_menu_before && game_menu_now_ms - game_menu_prev_ms >= 500 &&
       game_menu_last_ms.compare_exchange_strong(game_menu_prev_ms, game_menu_now_ms, std::memory_order_relaxed)) {
-    auto press = [] {
+    // lp3-nx (2026-11-25): the press time, so the UI thread's queue delay shows in the log when it is long.
+    const auto posted = std::chrono::steady_clock::now();
+    auto press = [posted] {
+      const auto late_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - posted).count();
+      if (late_ms > 250)
+        REXLOG_INFO("[input] chord F8 (game menu) handled {} ms after the press (UI thread queue)", late_ms);
       rex::ui::KeyEvent keystroke(nullptr, rex::ui::VirtualKey::kF8, 1, false, false, false, false, false);
       rex::ui::ProcessKeyEvent(keystroke);
     };
@@ -1153,6 +1210,9 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     }
     info.guid = i == 0 ? std::string("switch-handheld") : "switch-npad-" + std::to_string(i);
     info.synthetic = false;
+    // ilomilo-nx (2026-11-25): the Switch's own player number (the handheld and No1 player 1, NoN player N), which
+    // InputSystem makes the guest user (input_switch_player_numbers).
+    if (REXCVAR_GET(input_switch_player_numbers)) info.player_number = i == 0 ? 0u : uint32_t(i - 1);
     out.push_back(std::move(info));
   }
 }

@@ -129,9 +129,24 @@ struct HostTexture {
   // 'resolves' counts the resolves into it.
   std::unique_ptr<HostTexture> words;  // a bare target: texture and layout
   std::unique_ptr<plume::RenderFramebuffer> depth_framebuffer;
+  // dmc_devil-nx (dmc_gpu_depth_resolve_float_only_fb): the float target alone, made at its first resolve without words.
+  std::unique_ptr<plume::RenderFramebuffer> dmc_depth_float_framebuffer;
+  // ssasr-nx (2026-11-26, ssasr_depth_slice_direct): a stacked depth resolve destination's framebuffers for its slices
+  // other than 0 (a view of that layer of 'texture', and 'words'), made at the first resolve into each; 'slice_images'
+  // the two images they were made over (made again if either changes).
+  std::vector<std::unique_ptr<plume::RenderTextureView>> slice_views;
+  std::vector<std::unique_ptr<plume::RenderFramebuffer>> slice_framebuffers;
+  const plume::RenderTexture *slice_images[2] = {};
   // banjo-nx (2026-10-18): a resolve destination as the target of DrawResolveCopy (draw.cpp), made at its first one.
   std::unique_ptr<plume::RenderFramebuffer> copy_framebuffer;
   uint64_t resolves = 0;
+  // asura-nx (asura_renut_stacked_resolve_alias): a sequence bumped each time a color resolve writes this
+  // destination, and whether a stacked 2D array texture aliases its tiled slices (textures.cpp
+  // StackedResolveSource); the stacked texture's per-layer views and framebuffers for the copy draw.
+  uint64_t color_resolve_seq = 0;
+  bool has_stacked_alias = false;
+  std::vector<std::unique_ptr<plume::RenderTextureView>> stacked_layer_views;
+  std::vector<std::unique_ptr<plume::RenderFramebuffer>> stacked_layer_framebuffers;
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the signature of the last resolve into it (render/draw.cpp), 0 once
   // anything else wrote it (an upload, a words copy).
   uint64_t resolve_signature = 0;
@@ -151,6 +166,10 @@ struct HostTexture {
   // before; skipped, its last resolve was left out (the last_* fields above say from where and what).
   bool depth_read = false;
   bool depth_skipped = false;
+  // asura-nx (asura_shadow_dirty_rect): the guest-pixel region the last float-only ResolveDepth from a tracked
+  // clear=1.0 depth target modified.
+  bool depth_resolved_clean = false;
+  int32_t depth_resolved_x1 = 0, depth_resolved_y1 = 0, depth_resolved_x2 = 0, depth_resolved_y2 = 0;
   // A texture over a depth resolve's memory: the resolve its words were
   // copied from last.
   uint64_t copied_resolve = 0;
@@ -183,6 +202,7 @@ struct TextureBinding {
   // The scale its host levels reach (HostTexture::extra_levels), 1x without
   // them; the sampler takes it (SamplerSlotLocked).
   RenderScale lod_scale;
+  bool hw_srgb = false;  // asura-nx (asura_renut_hw_srgb): the slot is an sRGB view; never true with the key off
 };
 
 // Flags on a stacked texture's 3D descriptor index (RENUT_STACKED_TEXTURE,
@@ -309,6 +329,9 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
 // through such a header). Bumps 'resolves'.
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
                                           const d3d::TextureFetchConstant *header_format = nullptr);
+// ssasr-nx (2026-11-25): a 2D depth resolve target the size of a stacked depth destination, for a resolve into one of
+// its slices other than 0 (drawn there, then copied into the slice).
+HostTexture *GetDepthSliceScratchLocked(const HostTexture &like);
 
 // Existing host texture for a guest texture VA, or nullptr.
 HostTexture *FindHostTextureLocked(u32 texture_va);

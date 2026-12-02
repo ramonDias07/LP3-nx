@@ -43,6 +43,15 @@ void RexSwitchApmApply(void);
  */
 void RexSwitchApmWatch(void);
 
+/*
+ * lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): the official GPU boost off, live (the profile the console had before
+ * RexSwitchApmApply comes back and the next Apply may ask again; sleeps 0.5 s: worker thread only; 1 = ok or nothing to
+ * do), whether it is applied now, and the SDK's docked state.
+ */
+int RexSwitchApmRestore(void);
+int RexSwitchApmActive(void);
+int RexSwitchDockedEffective(void);
+
 #ifdef __cplusplus
 }
 #endif

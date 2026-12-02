@@ -33,6 +33,10 @@ namespace renut::gpu {
 // reading and clearing its cards as the vertex copies' proof does; and the current interval (one per kick).
 bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven);
 uint64_t CardsInterval();
+// dishonored-nx (2026-10-30; port 101, render/draw.cpp): whether the guest bytes at host pointer 'p' are committed and
+// readable (the guest heaps' page tables; true for host memory, and on Windows / macOS arm64). lp3-nx (2026-11-27, review
+// t24 fix 2): declared here for occlusion.cpp (GuestBox).
+bool GuestBytesReadable(const u8 *p, size_t len);
 
 struct DrawCall {
   u32 primitive = 0;  // D3DPRIMITIVETYPE (Xenos primitive type)
@@ -195,6 +199,19 @@ extern uint64_t g_group_pointer_reads, g_group_pointer_differ;
 bool DrawStateLocked(const u8 *device_state, const DrawCall &call,
                      const ReplayConstants *replay = nullptr);
 
+// banjo-nx (2026-11-23, the Nutty Acres GPU work, banjo_renut_tile_twin_merge; render/draw.cpp): set by
+// backend/queued.cpp around the draw of an upper predicated tile whose twin for the lower tile came with it: that twin's
+// device and call. DrawStateLocked draws the first over both tiles' rows when it can, and then sets 'merged' (the twin
+// is then not drawn); else it draws it alone, as before. Render thread.
+struct TileTwin {
+  const u8 *device_b = nullptr;
+  DrawCall call_b{};
+  bool active = false;
+  bool merged = false;
+};
+extern TileTwin g_tile_twin;
+bool TileTwinMergeOn();
+
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse): set by backend/queued.cpp around a draw of its delta chain
 // (banjo_renut_snapshot_deltas): the device chunks that changed since the chain's previous draw. The chain's chunks: the
 // 30 of 64 bytes before the float constants (device bytes 0-1919), then the bool constants on: banjo-nx (N&B's
@@ -313,8 +330,14 @@ extern ChainHint g_chain_hint;
 // banjo-nx (2026-10-20): the next ChainHint::seq, shared by every producer of hints (backend/queued.cpp's delta chain,
 // guest/command_buffers.cpp's replays): a producer whose number is not its previous one + 1 had another draw in between
 // and marks every chunk changed. banjo-nx (2026-10-27, render thread night): inline (a call into draw.cpp a draw).
-inline uint64_t g_chain_seq_counter = 1;  // the first hint is 2
-inline uint64_t NextChainSeq() { return ++g_chain_seq_counter; }
+// ssasr-nx (2026-11-27, batch 5 N6): a cache line of its own. The render thread adds to it at every delta it applies
+// (backend/queued.cpp); the linker had put it on the line of render_thread.cpp's g_wake_batch and g_notify_idle, which
+// every push on the game thread reads (the console's 5B profile: 14 samples on that load in QueuePrefetchedPlain).
+struct alignas(64) ChainSeqCounter {
+  uint64_t value = 1;  // the first hint is 2
+};
+inline ChainSeqCounter g_chain_seq_counter;
+inline uint64_t NextChainSeq() { return ++g_chain_seq_counter.value; }
 constexpr u32 kChainHeadChunks = 30;
 constexpr u32 kChainTailBegin = 10112;
 // The chain chunk of a device byte outside the float constants.
@@ -490,6 +513,7 @@ inline uint64_t RenderTicks() {
 #endif
 }
 void InvalidateFastDrawLocked();
+void ForgetBoundGraphicsStateLocked();  // asura-nx (textures.cpp CopyStackedResolve)
 // banjo-nx (2026-10-28, per-draw night): a shader or vertex declaration record about to go (or a vertex shader's bound
 // declaration about to be replaced): the fast path's state only when it holds that record, and the stream memo (it names
 // records). The pipeline choices (cache entries, built pipelines: KeepShader keeps a record's host shader) stay.

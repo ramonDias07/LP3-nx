@@ -3,6 +3,8 @@
  * @brief   End of frame: swapchain acquire, guest image scan-out, overlay,
  *          submit and present.
  */
+#include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
+#include <cstring>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,6 +13,7 @@
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08): the GPU round
 #include <condition_variable>
 #include <cstdlib>
+#include <filesystem>  // S4ep2-XBLA-nx: the frame captures' scan-out
 #include <mutex>
 #include <string>
 
@@ -76,6 +79,8 @@ REXCVAR_DEFINE_BOOL(vivapinata_present_lut_check, false, "Banjo/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
+
+void S4QueueFile(std::filesystem::path path, std::vector<uint8_t> bytes);  // render/draw.cpp (s4ep2_frame_capture)
 
 namespace {
 
@@ -549,9 +554,26 @@ bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawIm
   return true;
 }
 
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the capture frame's picture as the present scans it out (the game's gamma ramp,
+// the scale and fit applied), RGBX 8-bit after a one-line header; asked for by S4RequestScanOutLocked.
+std::filesystem::path g_s4_scanout_file;
+
 // From PresentLocked: one relaxed load when nobody asked.
 void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
   FrameCapture &c = g_capture;
+  if (!g_s4_scanout_file.empty() && image && image->texture && image->descriptor != kInvalidDescriptor) [[unlikely]] {
+    rex::ui::RawImage out;
+    const bool ok = CaptureFrameLocked(s, *image, out);
+    if (ok) {
+      const std::string head = fmt::format("S4SCAN1 width {} height {} stride {} format RGBX8 (scanned out, gamma ramp {})\n",
+                                           out.width, out.height, out.stride, g_gamma.param != 0.0f ? "applied" : "not applied");
+      std::vector<uint8_t> bytes(head.begin(), head.end());
+      bytes.insert(bytes.end(), out.data.begin(), out.data.end());
+      S4QueueFile(g_s4_scanout_file, std::move(bytes));
+    }
+    REXLOG_INFO("[capture] scanned-out picture {}: {}", ok ? "read" : "NOT read", g_s4_scanout_file.string());
+    g_s4_scanout_file.clear();
+  }
   const uint64_t requested = c.requested.load(std::memory_order_acquire);
   if (requested == c.served_render || !image || !image->texture || image->descriptor == kInvalidDescriptor)
     return;
@@ -707,6 +729,28 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
 
 } // namespace
 
+// S4ep2-XBLA-nx (s4ep2_frame_capture): see ServeCaptureLocked; the render thread, State().mutex held.
+void S4RequestScanOutLocked(const std::filesystem::path &file) {
+  g_s4_scanout_file = file;
+}
+
+// S4ep2-XBLA-nx (s4ep2_frame_capture): the game's gamma ramp as the present has it, every entry.
+std::string S4GammaRampText() {
+  std::array<uint16_t, 3 * 1024> ramp;
+  uint32_t version;
+  {
+    std::lock_guard lock(g_gamma.mutex);
+    ramp = g_gamma.ramp;
+    version = g_gamma.version;
+  }
+  std::string out = fmt::format("version {} (0: the game loaded none), applied {} (banjo_renut_game_gamma {}), identity {}\n"
+                                "entry red green blue (of 1024, by 10-bit value)\n",
+                                version, g_gamma.param != 0.0f, REXCVAR_GET(banjo_renut_game_gamma), g_gamma.identity);
+  for (uint32_t i = 0; i < 1024; ++i)
+    out += fmt::format("{} {} {} {}\n", i, ramp[i], ramp[1024 + i], ramp[2048 + i]);
+  return out;
+}
+
 namespace {
 
 // A guest that has not presented for this long is stalled (loading, movie
@@ -788,6 +832,18 @@ int Video::PresentDone(uint64_t index) {
 void Video::NoteGameGamma(const uint8_t *ramp, bool piecewise) {
   if (!ramp || !REXCVAR_GET(banjo_renut_game_gamma))
     return;
+  // ssasr-nx (2026-11-26, batch 4 #23, ssasr_renut_host50): the ramp's guest words (3 x 256 halves, 1.5 KB) against
+  // the ones last expanded: the same words and form give the same 3 x 1024 values, which the expansion below and its
+  // compare under the lock made again at every Swap (0.03 ms a frame of the game thread). The game thread alone calls it.
+  static uint8_t last_raw[3 * 256 * 2];
+  static bool last_piecewise = false, last_valid = false;
+  if (::ssasr::host50::On(23)) {
+    if (last_valid && last_piecewise == piecewise && std::memcmp(last_raw, ramp, sizeof(last_raw)) == 0)
+      return;
+    std::memcpy(last_raw, ramp, sizeof(last_raw));
+    last_piecewise = piecewise;
+    last_valid = true;
+  }
   const auto word = [ramp](uint32_t i) { return (uint32_t(ramp[i * 2]) << 8 | ramp[i * 2 + 1]) >> 6 & 0x3FF; };
   std::array<uint16_t, 3 * 1024> r;
   for (uint32_t c = 0; c < 3; ++c) {

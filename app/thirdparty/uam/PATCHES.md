@@ -57,6 +57,15 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
    ends on a barrier-setting instruction). The DKSH compiler name gains "patch 8", so every cached
    DKSH is rebuilt.
 
+9. **Chained-MUL postFactor** (lp3-nx, 2026-11-27; `mesa-imported/codegen/nv50_ir_peephole.cpp`,
+   `ConstantFolding::tryCollapseChainedMULs`; marked "lp3-nx uam patch 9"): for
+   `r = x * 2^k; t = r * y; u = t * 2^m` the first fold gives `t = x * y` with postFactor k, and the
+   second fold then set postFactor = m, overwriting k: one power of two lost. The combined exponent is
+   now checked (the instruction's existing postFactor goes into `f` at both folds); out of +-3 there is
+   no fold and the separate multiply stays. Found on Lost Planet 3's DOF downsample
+   (PS 3A34F86A69F1CAB5, `(sum*0.25 * W, W) * 0.25`): `FMUL.D4 sum, W` gave rgb = 4x the GLSL
+   (docs/diag/dof-x4-binary.md). The DKSH cache tag becomes `uam110-sw8-bnx5`.
+
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.

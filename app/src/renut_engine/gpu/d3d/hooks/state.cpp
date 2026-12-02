@@ -7,6 +7,7 @@
  * which the game's inline SetRenderState / SetSamplerState call through).
  * The rest are D3DDevice_Set* and the CDevice internals that write the ring.
  */
+#include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 #include <cstring>
 
 #include <rex/hook.h>
@@ -15,23 +16,84 @@
 #include <rex/types.h>
 
 #include "renut_engine/gpu/d3d/d3d_native.h"
+#include "renut_engine/gpu/backend/queued.h"  // lp3-nx (2026-11-28, t41): EndIndexedVerticesQueue
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // blur-nx (2026-11-10, port 76; its key 213): OcclusionQueriesOn
 #include "renut_engine/gpu/log.h"
+#include "renut_engine/gpu/render/occlusion.h"  // lp3-nx (2026-11-26): the occlusion queries' counts
 #include "renut_engine/gpu/render/surfaces.h"  // blur-nx (2026-11-10, port 76; its key 215): NoteSurfaceHeader
+#include "renut_engine/gpu/backend/queued.h"  // dmc_devil-nx: FlushDeferredVertices (D3DDevice_EndIndexedVertices_hook)
 #include <algorithm>
+#include <bit>
+#include <chrono>
+
+#include <rex/cvar.h>
+
+// katamari-nx (2026-11-24, the collection screen's columns 2 and 4): the game's viewport and scissor calls as given,
+// and what the device holds after each, for a short window.
+REXCVAR_DEFINE_INT32(katamari_diag_viewport_log_s, 0, "Katamari/Debug",
+                     "Diagnostic: this many seconds after the first SetViewport, log the next "
+                     "katamari_diag_viewport_log_count SetViewport / SetScissorRect calls with their arguments and the "
+                     "device's viewport and window scissor after each ([vplog]; 0 = off)");
+REXCVAR_DEFINE_INT32(katamari_diag_viewport_log_count, 400, "Katamari/Debug",
+                     "Diagnostic: how many calls katamari_diag_viewport_log_s logs");
+// dmc_devil-nx (527367bb, its D3DDevice_EndVertices_hook; BUGLOG DMC-02): see D3DDevice_EndIndexedVertices_hook.
+REXCVAR_DEFINE_BOOL(dmc_end_vertices_flush, true, "Banjo/Enhancements",
+                    "dmc_devil-nx: the end of a Begin*Vertices draw (EndIndexedVertices, or XDK 21119's called "
+                    "EndVertices, where a port binds the same body) queues the device's deferred draw at once, with "
+                    "its vertices and indices as the game has written them, as an ordinary draw is queued at its call "
+                    "(on the 360 the inline data is complete in the ring at End). Exact: the device's next hook "
+                    "copied the same bytes. "
+                    "Inert until a port binds the hook. false: the ring pointer restored only, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 using namespace renut::gpu;
 
 namespace {
 
+// Whether this call is in katamari_diag_viewport_log_s's window (game thread only): from that second for 15 s, calls
+// that pass 'wanted' (the full-screen ones are thousands a frame), at most katamari_diag_viewport_log_count.
+bool ViewportLogOn(bool wanted = true) {
+  static const int32_t at = REXCVAR_GET(katamari_diag_viewport_log_s);
+  if (at <= 0) [[likely]]
+    return false;
+  static const auto start = std::chrono::steady_clock::now();
+  static int32_t left = REXCVAR_GET(katamari_diag_viewport_log_count);
+  const auto since = std::chrono::steady_clock::now() - start;
+  if (!wanted || left <= 0 || since < std::chrono::seconds(at) || since > std::chrono::seconds(at + 15))
+    return false;
+  --left;
+  return true;
+}
+
+void ViewportLogAfter(const char *what, u32 device) {
+  const native::Device d = native::DeviceAt(device);
+  if (!d)
+    return;
+  const auto f = [&](u32 o) { return std::bit_cast<float>(d.W(o)); };
+  const u32 tl = d.W(native::off::WindowScissorTL), br = d.W(native::off::WindowScissorBR);
+  RGPU_INFO("[vplog]   after {}: viewport {} {} {} {} | scissor rect {} {} {} {} test {} | window {},{} - {},{} | "
+            "vport x {} + {} y {} + {}",
+            what, f(0x3160), f(0x3164), f(0x3168), f(0x316C), i32(d.W(0x317C)), i32(d.W(0x3180)), i32(d.W(0x3184)),
+            i32(d.W(0x3188)), d.W(0x2E48), tl & 0x7FFF, (tl >> 16) & 0x7FFF, br & 0x7FFF, (br >> 16) & 0x7FFF,
+            f(0x2908), f(0x290C), f(0x2910), f(0x2914));
+}
+
 template <u32 State>
 void SetRenderStateHook(u32 device, u32 value) {
+  if (::ssasr::host50::On(11)) {  // ssasr-nx (2026-11-26, batch 4 #11): the state's function at compile time
+    native::SetRenderStateFixed<State>(native::DeviceAt(device), value);
+    return;
+  }
   native::SetRenderState(native::DeviceAt(device), State, value);
 }
 
 template <u32 State>
 void SetSamplerStateHook(u32 device, u32 sampler, u32 value) {
+  if (::ssasr::host50::On(10)) {  // ssasr-nx (2026-11-26, batch 4 #10)
+    native::SetSamplerStateFixed<State>(native::DeviceAt(device), sampler, value);
+    return;
+  }
   native::SetSamplerState(native::DeviceAt(device), sampler, State, value);
 }
 
@@ -96,9 +158,9 @@ void D3DDevice_GetViewport_hook(u32 device, mapped_u32 viewport) {
   if (!d || !viewport)
     return;
   for (u32 i = 0; i < 4; ++i)  // fctidz, the low word
-    viewport[i] = u32(native::TruncateToI64(d.F(0x32E0 + i * 4)));  // katamari-nx: 0x3170->0x3160 (lp3: 0x3160->0x32E0)
-  viewport[4] = d.W(0x32F0);  // katamari-nx: 0x3180->0x3170 (lp3: 0x3170->0x32F0)
-  viewport[5] = d.W(0x32F4);  // katamari-nx: 0x3184->0x3174 (lp3: 0x3174->0x32F4)
+    viewport[i] = u32(native::TruncateToI64(d.F(d3d::kDeviceOffsetViewport + i * 4)));  // dmc_devil-nx: d3d.h's (katamari-nx: 0x3170->0x3160)
+  viewport[4] = d.W(d3d::kDeviceOffsetViewport + 16);  // min z, 0x3170 (katamari-nx: 0x3180->0x3170)
+  viewport[5] = d.W(d3d::kDeviceOffsetViewport + 20);  // max z, 0x3174 (katamari-nx: 0x3184->0x3174)
 }
 
 // void D3DDevice_SetClipPlane(D3DDevice*, DWORD Index, const float *pPlane) [0x826370E8]
@@ -176,16 +238,46 @@ void D3DDevice_SetPixelShaderConstantI_hook(u32 device, u32 start, mapped_u32 da
 
 // void D3DDevice_EndIndexedVertices(D3DDevice*) [0x8263ED90]: the inline end
 // of BeginIndexedVertices, back to the ring pointer it saved.
+// dmc_devil-nx (527367bb): XDK 21119 ends both Begin*Vertices forms with a called D3DDevice_EndVertices (DmC's
+// sub_8253A390, "D3DDevice_EndVertices / EndIndexedVertices"); a port at such an XDK binds this body there:
+//   BANJO_RENUT_HOOK(sub_<its address>, D3DDevice_EndIndexedVertices_hook);
+// The saved ring pointer is d3d.h's kDeviceOffsetVerticesRingEnd (0x3474 here, the literal before), the one
+// BeginVertices / BeginIndexedVertices store, so a port's remap of d3d.h moves both.
 void D3DDevice_EndIndexedVertices_hook(u32 device) {
+  // lp3-nx (2026-11-28, t41-begin-indexed-vertices.md): the draw a hooked BeginIndexedVertices (draw.cpp) opened, its data
+  // written, is queued here (nothing open: nothing happens).
+  EndIndexedVerticesQueue(device);
   native::Device d = native::DeviceAt(device);
   if (d)
-    d.SetW(native::off::Ring, d.W(0x3614));  // katamari-nx: 0x3484->0x3474 (lp3: 0x3474->0x3614)
+    d.SetW(native::off::Ring, d.W(d3d::kDeviceOffsetVerticesRingEnd));  // katamari-nx: 0x3484->0x3474
+  // dmc_devil-nx (dmc_end_vertices_flush): the draw's data is complete here; queued now rather than at the device's
+  // next hook (the same bytes: the game writes a Begin*Vertices draw's data only between Begin and End).
+  static const bool flush = REXCVAR_GET(dmc_end_vertices_flush);
+  if (flush && d)
+    FlushDeferredVertices(device);
 }
 
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,
 //     UINT64 PendingMask3) [0x821FE558]; the mask is the sampler's fetch
 // constant bit, which the port derives from Sampler.
 void D3DDevice_SetTexture_hook(u32 device, u32 sampler, u32 texture) {
+  namespace h50 = ::ssasr::host50;
+  if (h50::CensusOn()) [[unlikely]] {  // ssasr-nx (2026-11-26, batch 4 #50, #8): its time, and whether it changed anything
+    const native::Device d = native::DeviceAt(device);
+    const uint64_t before = d ? native::g_touch[d.slot].chunks : 0;
+    if (d)
+      native::g_touch[d.slot].chunks = 0;
+    const uint64_t t0 = h50::Ticks();
+    native::SetTexture(d, sampler, texture);
+    h50::Add(h50::kTextureTicks, h50::Ticks() - t0);
+    h50::Add(h50::kTextureCalls);
+    if (d) {
+      if (!native::g_touch[d.slot].chunks)
+        h50::Add(h50::kTextureSame);
+      native::g_touch[d.slot].chunks |= before;
+    }
+    return;
+  }
   native::SetTexture(native::DeviceAt(device), sampler, texture);
 }
 
@@ -193,6 +285,23 @@ void D3DDevice_SetTexture_hook(u32 device, u32 sampler, u32 texture) {
 //     UINT OffsetInBytes, UINT Stride, UINT64 PendingMask3) [0x821F9438]
 void D3DDevice_SetStreamSource_hook(u32 device, u32 stream, u32 vertex_buffer, u32 offset,
                                     u32 stride) {
+  namespace h50 = ::ssasr::host50;
+  if (h50::CensusOn()) [[unlikely]] {  // ssasr-nx (2026-11-26, batch 4 #50, #12)
+    const native::Device d = native::DeviceAt(device);
+    const uint64_t before = d ? native::g_touch[d.slot].chunks : 0;
+    if (d)
+      native::g_touch[d.slot].chunks = 0;
+    const uint64_t t0 = h50::Ticks();
+    native::SetStreamSource(d, stream, vertex_buffer, offset, stride);
+    h50::Add(h50::kStreamTicks, h50::Ticks() - t0);
+    h50::Add(h50::kStreamCalls);
+    if (d) {
+      if (!native::g_touch[d.slot].chunks)
+        h50::Add(h50::kStreamSame);
+      native::g_touch[d.slot].chunks |= before;
+    }
+    return;
+  }
   native::SetStreamSource(native::DeviceAt(device), stream, vertex_buffer, offset, stride);
 }
 
@@ -208,6 +317,15 @@ void D3DDevice_SetVertexDeclaration_hook(u32 device, u32 declaration) {
 
 // void D3DDevice_SetViewport(D3DDevice*, const D3DVIEWPORT9*) [0x821F2090]
 void D3DDevice_SetViewport_hook(u32 device, u32 viewport) {
+  static const bool vplog = REXCVAR_GET(katamari_diag_viewport_log_s) > 0;
+  const auto *v = vplog ? GuestPtr<const be_u32>(viewport) : nullptr;
+  if (v && ViewportLogOn(u32(v[2]) <= 300 || u32(v[3]) <= 300)) [[unlikely]] {
+      RGPU_INFO("[vplog] SetViewport(struct {:08X}): {} {} {} {} z {} {}", viewport, u32(v[0]), u32(v[1]), u32(v[2]),
+                u32(v[3]), std::bit_cast<float>(u32(v[4])), std::bit_cast<float>(u32(v[5])));
+    native::SetViewport(native::DeviceAt(device), viewport);
+    ViewportLogAfter("SetViewport", device);
+    return;
+  }
   native::SetViewport(native::DeviceAt(device), viewport);
 }
 
@@ -215,6 +333,13 @@ void D3DDevice_SetViewport_hook(u32 device, u32 viewport) {
 //     float MinZ, float MaxZ) [0x821F2110]
 void D3D_SetViewport_hook(u32 device, float x, float y, float width, float height, float min_z,
                           float max_z) {
+  static const bool vplog = REXCVAR_GET(katamari_diag_viewport_log_s) > 0;
+  if (vplog && ViewportLogOn(width <= 300.0f || height <= 300.0f)) [[unlikely]] {
+    RGPU_INFO("[vplog] D3D::SetViewport(floats): {} {} {} {} z {} {}", x, y, width, height, min_z, max_z);
+    native::SetViewport(native::DeviceAt(device), x, y, width, height, min_z, max_z);
+    ViewportLogAfter("D3D::SetViewport", device);
+    return;
+  }
   native::SetViewport(native::DeviceAt(device), x, y, width, height, min_z, max_z);
 }
 
@@ -222,8 +347,17 @@ void D3D_SetViewport_hook(u32 device, float x, float y, float width, float heigh
 void D3DDevice_SetScissorRect_hook(u32 device, mapped_u32 rect) {
   if (!rect)
     return;
+  static const bool vplog = REXCVAR_GET(katamari_diag_viewport_log_s) > 0;
+  const bool log = vplog && ViewportLogOn(!(u32(rect[0]) == 0 && u32(rect[1]) == 0 &&
+                                            ((u32(rect[2]) == 65535 && u32(rect[3]) == 65535) ||
+                                             (u32(rect[2]) == 1280 && u32(rect[3]) == 720))));
+  if (log) [[unlikely]]
+    RGPU_INFO("[vplog] SetScissorRect: {} {} {} {}", i32(u32(rect[0])), i32(u32(rect[1])), i32(u32(rect[2])),
+              i32(u32(rect[3])));
   native::SetScissorRect(native::DeviceAt(device), i32(u32(rect[0])), i32(u32(rect[1])),
                          i32(u32(rect[2])), i32(u32(rect[3])));
+  if (log) [[unlikely]]
+    ViewportLogAfter("SetScissorRect", device);
 }
 
 // void D3D::SetSurfaceClip(CDevice*, int, int, int, int) [0x821F2460]: the
@@ -320,7 +454,9 @@ void D3DDevice_BlockUntilIdle_hook(u32 device) {
 // (tools/post_codegen.py: direct_calls.py --redo) so GetData's callers go through the hooked entry.
 namespace renut::gpu::native {
 namespace {
-constexpr u32 kQueryFakeSamples = 1000;  // the SDK's query_occlusion_fake_sample_count
+// lp3-nx (2026-11-26, docs/diag/glow-silhouette-t16.md): the constant 1000 here (the SDK's
+// query_occlusion_fake_sample_count) is the key lp3_renut_query_samples now, and with lp3_renut_occlusion_real the
+// answer is the GPU's count (render/occlusion.cpp).
 u32 QueryBe(const u8 *p) { return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | u32(p[3]); }
 void QueryLe(u8 *p, u32 v) {
   p[0] = u8(v);
@@ -350,25 +486,30 @@ bool AnswerOcclusionQuery(u32 query) {
     return false;
   }
   const u32 blocks = std::min<u32>(QueryBe(q + 148), 30);
+  // lp3-nx (2026-11-26): the query's count from the GPU (real; it may wait for it, within its budget), or the fallback.
+  bool real = false;
+  const u32 samples = occlusion::Answer(query, real);
   bool answered = false;
   for (u32 i = 0; i < blocks; ++i) {
     const u32 pointer = QueryBe(q + 28 + 4 * i);
     if (!pointer)
       continue;
     // Every issued query, not only blocks holding the sentinel (under Renut they hold zeros or leftover memory): the
-    // reference's answer for every query is 1000 passed.
+    // reference's answer for every query is 1000 passed. lp3-nx: GetData adds the blocks up, so a real count goes into
+    // the first one only; the fallback into each, as before.
     u8 *block = GuestPhysicalPtr<u8>(QueryBlockPhysical(pointer));
     std::memset(block, 0, 64);
-    QueryLe(block + 0, kQueryFakeSamples);   // Total_A
-    QueryLe(block + 16, kQueryFakeSamples);  // ZPass_A
+    const u32 count = real && answered ? 0 : samples;
+    QueryLe(block + 0, count);   // Total_A
+    QueryLe(block + 16, count);  // ZPass_A
     answered = true;
   }
   if (answered) {
     std::memset(q + 24, 0, 4);
     static uint32_t logged = 0;
-    if (logged++ < 4)
+    if (!real && logged++ < 4)
       RGPU_INFO("[renut] occlusion query {:08X}: {} block(s) answered with {} samples passed, as the reference's GPU "
-                "does (blur_renut_occlusion_queries)", query, blocks, kQueryFakeSamples);
+                "does (blur_renut_occlusion_queries)", query, blocks, samples);
   }
   return answered;
 }
@@ -655,3 +796,13 @@ BANJO_RENUT_HOOK(sub_823D6018, GetSamplerStateHook<19>);  // D3DDevice_GetSample
 // formed as QueryBlockPhysical does). Its caller sub_82C0F760 polls it with flags 1 until it returns 0, a busy loop on a
 // render thread: the occlusion counts never come under Renut, so the loop never ended (see docs/lp3-notes.md).
 RENUT_D3DQUERY_GETDATA_HOOK(sub_823DD178);  // D3DQuery_GetData  // lp3-nx: blur-nx's sub_8224CD70 at XDK 21250
+// lp3-nx (2026-11-26, docs/diag/glow-silhouette-t16.md): Lost Planet 3's D3DQuery_Issue, XDK 2.0.21250: r3 the query (its
+// device at +0, type 9 = occlusion at +4), r4 the flags (D3DISSUE_BEGIN 2, tested first; D3DISSUE_END 1), called through
+// the direct entry by sub_82C0EFF0 (begin) and sub_82C0F000 (end). The game's own Issue runs first (the query's state
+// byte, fence and sentinel; its ring packets nobody reads); then the mark that puts the query's begin or end between the
+// right draws in the render thread's queue (render/occlusion.cpp). Nothing more with lp3_renut_occlusion_real off.
+BANJO_RENUT_HOOK_RAW(sub_823DCEC8) {  // D3DQuery_Issue
+  const u32 query = ctx.r3.u32, flags = ctx.r4.u32;
+  __imp__sub_823DCEC8(ctx, base);
+  ::renut::gpu::occlusion::Issue(query, flags);
+}

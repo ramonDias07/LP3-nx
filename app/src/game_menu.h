@@ -25,6 +25,8 @@
 
 #include <rex/ui/imgui_dialog.h>
 
+#include "lp3_bench.h"  // lp3-nx (2026-11-28, bench)
+
 struct ImFont;
 struct ImFontAtlas;
 struct ImGuiIO;
@@ -79,7 +81,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
 
  private:
   enum class State { kClosed, kOpening, kOpen, kClosing };
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTabCount };
+  // lp3-nx (2026-11-28, bench): a 7th tab, Tests (the in-game A/B bench, docs/diag/bench-recipe.md).
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTests, kTabCount };
 
   void Open();
   void BeginClose();
@@ -96,6 +99,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void DrawTabs(float width);
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
   void DrawAchievements();
+  void DrawTests();        // lp3-nx (2026-11-28, bench)
+  void ReloadTests();      // lp3-nx (2026-11-28, bench): lp3_bench.toml beside the config file, read each time
   void DrawFooter(float height);
   float FooterHeight(float width) const;
   float FooterKeysHeight() const;  // the footer with the buttons' line alone (the Achievements tab)
@@ -111,6 +116,9 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   bool scroll_to_row_ = false;
   std::vector<Setting> settings_;
   std::vector<Setting> controls_[4];
+  std::vector<lp3::bench::Entry> tests_;  // lp3-nx (2026-11-28, bench): the Tests tab's rows
+  std::string tests_error_;
+  std::string tests_note_;
   bool loaded_ = false;
   float row_height_ = 0.0f;
 };

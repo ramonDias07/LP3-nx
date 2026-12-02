@@ -44,6 +44,7 @@ Every step is idempotent, and so is the sequence (a second run on a processed tr
 
   python tools/post_codegen.py [--gen <generated folder>]
 """
+import glob
 import os
 import re
 import subprocess
@@ -70,6 +71,37 @@ PROMOTIONS = os.path.join(APP, 'indirect_promotions.txt')
 # function boundary of the game, which would make every function look hooked.
 HOOK_TOMLS = [APP, os.path.join(APP, 'config', 'renut_hooks.toml'), os.path.join(APP, 'config', 'renut_gpu_funcs.toml'),
               os.path.join(APP, 'config', 'renut_crt.toml')]
+
+
+def module_folders(gen, scratch):
+    """dmc_devil-nx (DMC-12, its docs/dmc_devil-notes.md: "tools/post_codegen.py omitted app/generated/ntjobcode/ (NTJobCode.xex,
+    515 functions running MorphTargetBlending / CPUSkinningJob), leaving all 4,320 non-stack guest stores without store
+    cards while Switch banjo_renut_store_cards = true skipped re-uploading mutated morph VBs"): the folders of a game's
+    other modules (a manifest's [[modules]], the codegen's dll_targets.cmake). Each has its own <project>_recomp.N.cpp
+    files and one <project>_pch.h, so store_cards.py runs on it as on the main tree. Found as gen's subfolders (the
+    codegen's usual "generated/<module>") and, on the real tree, as the manifest's out_directory_path of each [[modules]]
+    entry. DMC_MODULE_CARDS=0 in the environment: none (as before). Nothing found: nothing changes."""
+    if os.environ.get('DMC_MODULE_CARDS', '1') == '0':
+        return []
+    candidates = [os.path.join(gen, name) for name in sorted(os.listdir(gen)) if name != 'hot']
+    if not scratch:
+        try:
+            text = open(os.path.join(APP, 'renut_manifest.toml'), encoding='utf-8').read()
+        except OSError:
+            text = ''
+        for block in re.split(r'(?m)^\s*\[\[modules\]\]\s*$', text)[1:]:
+            block = re.split(r'(?m)^\s*\[', block, maxsplit=1)[0]
+            m = re.search(r'(?m)^\s*out_directory_path\s*=\s*"([^"]+)"', block)
+            if m:
+                candidates.append(os.path.join(APP, m.group(1)))
+    found = []
+    for folder in candidates:
+        folder = os.path.normpath(os.path.abspath(folder))
+        if folder in found or not os.path.isdir(folder) or folder == os.path.normpath(os.path.abspath(gen)):
+            continue
+        if glob.glob(os.path.join(folder, '*_recomp.*.cpp')) and len(glob.glob(os.path.join(folder, '*_pch.h'))) == 1:
+            found.append(folder)
+    return found
 
 
 def run(*args):
@@ -118,12 +150,18 @@ def main():
     run(tool('hot_layout.py'), '--gen', gen, '--restore')
     # sasrt-nx (2026-11-12, its idea 2; port 121): the forwarded stack-slot vector loads out too (put back below).
     run(tool('stack_forward.py'), '--gen', gen, '--restore')
+    # ssasr-nx (2026-11-27, loads batch, idea 4): the guest reloads forwarded across calls out too (put back below).
+    run(tool('call_reloads.py'), '--gen', gen, '--restore')
     # renut-ultimate (2026-11-16, port 144): the negated fused multiply-adds' macro out too (single_floats.py and
     # fma_single.py read the forms it wraps; put back below).
     run(tool('fnm_sign.py'), '--gen', gen, '--restore')
     run(tool('pch_no_volatile.py'), pch)
     run(tool('indirect_calls.py'), '--gen', gen, '--promote', PROMOTIONS)
     # REQUIRED with pch_no_volatile.py: without barriers GCC turns guest polling loops into infinite loops.
+    # ssasr-nx (2026-11-26, batch 4 row 24): REX_LOOP_BARRIER_W back to the plain form first (loop_barriers.py and the
+    # copies know only that); tools/ssasr_loose_barriers.py marks them again at the end.
+    run(tool('ssasr_loose_barriers.py'), '--gen', gen, '--restore')
+    run(tool('ssasr_stale_census.py'), '--gen', gen, '--restore')  # batch 4: its _R exit restores back too
     run(tool('loop_barriers.py'), gen)
     run(tool('pch_cold_traps.py'), pch)
     # Undo and redo in one pass: a function hooked since the last run (a new native) must be called through its hook
@@ -197,6 +235,10 @@ def main():
     # REX_FNEG_FUSED(...), the plain negation by default (the same code); CMake TW2DE_FNMADD_SIGN=ON (off by default)
     # gives the PowerPC's sign of zero and NaN (sdk/include/rex/ppc/fpu_fma.h). After fma_single.py, before the copies.
     run(tool('fnm_sign.py'), '--gen', gen)
+    # ssasr-nx (2026-11-26, the non-exact batch): the single operations single_floats.py could not prove single as
+    # REX_F*S_L macros, the same expression by default; CMake SSASR_RELAXED_FLOATS (REX_SSASR_SINGLE_LOOSE) computes them
+    # in float on the inputs rounded to single. Before the copies, so they take the same forms.
+    run(tool('ssasr_float_loose.py'), '--gen', gen)
     # sasrt-nx (2026-11-12, its docs/cpu-moonshots-1112.md idea 2; port 121): a vector load of a stack slot that four
     # 4-byte stores of the same block just wrote takes the stored values (the stores stay; REX_STACK_FWD4 checks the
     # address, REX_STACK_FWD_VERIFY compares with the real load in the hooked builds). Before the copies, so they take
@@ -213,6 +255,13 @@ def main():
     # switch changes as helpers whose default is the generator's expression (#42: vmaxfp / vminfp as rex::ppc::VMaxFp /
     # VMinFp, sdk/include/rex/ppc/diet_ops.h). Before the copies, so they take the same forms.
     run(tool('near_exact.py'), '--gen', gen)
+    # ssasr-nx (2026-11-27, loads batch; the user's idea 4, "knowing what a call can write"): a guest reload after a call
+    # takes the value its block read or wrote before the call, when the callee's write summary (whole-program, exact)
+    # cannot reach that address (REX_CALL_FWD_<T>; REX_CALL_FWD_OFF: the loads; checked with REX_STACK_FWD_VERIFY in the
+    # hooked builds). Last before the liveness and the copies, so the copies take the same form. SSASR_CALL_RELOADS=0:
+    # not run. renut-ultimate: only with SSASR_CALL_RELOADS=1 (exact, but 103 sites and no measured gain in ssasr-nx).
+    if os.environ.get('SSASR_CALL_RELOADS', '0') == '1':
+        run(tool('call_reloads.py'), '--gen', gen)
     if not scratch:
         # sasrt-nx (2026-11-12, its calling-convention stages 1-1d; port 121): whole-program liveness with the vector
         # registers, right before the copies are made from this same text (localize_native.py checks the stamp):
@@ -222,15 +271,19 @@ def main():
         # step above, so each copy matches the function the build compiles. The list is app/src/cpu/hot/localized.txt;
         # direct_calls.py (above) has already sent the callers of those functions through their hooks.
         # 2026-10-22: and the bulk list (app/src/cpu/hot/localized_bulk.txt, from the console profiles: tools/switch_hot_bulk.py).
-        run(tool('localize_native.py'), '--list', '--bulk')
+        run(tool('localize_native.py'), '--gen', gen, '--list', '--bulk')
         # cpu_aggressive B: the XAudio limiter's copy computes log10 only where the dB value is read (the recompiled
         # original stays as it is: the hook's guard compares the two). Switch back: BANJO_HOT_LAZY_LOG10=OFF
         # (-DBANJO_LAZY_LOG10_ON=0) or the key banjo_cpu_native_sub_82B6A678.
-        run(tool('limiter_lazy_log10.py'), '--hot', os.path.join(gen, 'hot'))
+        if os.path.isfile(os.path.join(gen, 'hot', 'n_82B6A678.h')):
+            run(tool('limiter_lazy_log10.py'), '--hot', os.path.join(gen, 'hot'))
     # cpu_aggressive C: the script interpreters' jump-table dispatch threaded into each handler (computed gotos, GCC
     # cross-jumping off for these functions only). Switch back: REX_SWITCH_THREAD_OFF / REX_SWITCH_GOTO_OFF.
-    run(tool('switch_goto.py'), '--gen', gen, '--thread', '--only',
-        'sub_8299D480,sub_829A75E8,sub_8299E2E8,sub_82C3D4E8,sub_829AA068')
+    init_cpp = gen_file(gen, 'init.cpp')
+    init_text = open(init_cpp, encoding='utf-8', errors='ignore').read() if os.path.isfile(init_cpp) else ''
+    if 'sub_8299D480' in init_text:
+        run(tool('switch_goto.py'), '--gen', gen, '--thread', '--only',
+            'sub_8299D480,sub_829A75E8,sub_8299E2E8,sub_82C3D4E8,sub_829AA068')
     # cpu_aggressive D: proven link-register write-backs (the value ctx.lr already holds) compile to nothing on the
     # Switch; REX_LR_WRITE_SAME_CHECK (PC verify) tests every one. Before r1_local.py (its patterns name ctx.r1).
     proofs = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs')
@@ -257,6 +310,11 @@ def main():
     # banjo-nx (2026-10-19, CPU proposal 1): the store cards, after everything else (the inline copies included): every
     # store outside the stack marks its page for Renut's cached vertex and index copies (REX_STORE_CARDS_OFF).
     run(tool('store_cards.py'), '--gen', gen)
+    # dmc_devil-nx (DMC-12): and in the game's other modules (module_folders; DMC_MODULE_CARDS=0 skips them). They get
+    # no other step, so their compare-and-swaps are still the generator's builtin: --raw-cas cards those too.
+    # store_cards.py takes its own cards out before it puts them in, so a second run changes nothing.
+    for folder in module_folders(gen, scratch):
+        run(tool('store_cards.py'), '--gen', folder, '--raw-cas')
     # blur-nx (2026-11-11, CPU batch 2, docs/vector-store-ideas.md VS-14): in the copies, one card check per group of
     # card stores to the same base in a straight stretch (two at its end: the lowest and highest offset's page).
     run(tool('card_groups.py'), '--gen', gen)
@@ -276,6 +334,22 @@ def main():
     if scratch:
         print(f'post_codegen: optimised codegen steps done on {gen}')
         return
+    # the second batch's natives from their copies (app/src/cpu/hot/ssasr_natives.txt -> app/generated/hot/
+    # ssasr_native_<FUNC>.h and ssasr_natives_all.h)
+    run(tool('ssasr_native_gen.py'), '--list')
+    # ssasr-nx (2026-11-26, the non-exact batch rows 4-5): the same exact rewrites (vector copies as bytes, stack loads
+    # taking the stored value) in every copy's running form; last, after the generators that check a copy's text.
+    run(tool('ssasr_copy_rewrites.py'))
+    # batch 4 #28: a hand native's call in a copy without the reloads of what it stored, when the native ran.
+    run(tool('ssasr_native_reloads.py'), '--gen', gen)
+    # ssasr-nx (2026-11-26, batch 4): the stale-read census of the frame elisions (nothing without REX_SSASR_STALE_CENSUS);
+    # last, after every step that writes the store and load macros.
+    # batch 4 row 11: the redundancy census's hook at the top of every copy (nothing without REX_SSASR_MEMO_CENSUS).
+    run(tool('ssasr_memo_census.py'))
+    # batch 4 row 24: the barriers of loops that write guest memory as REX_LOOP_BARRIER_W (nothing with
+    # REX_SSASR_LOOSE_BARRIERS), on the final text of the generated files and the copies.
+    run(tool('ssasr_loose_barriers.py'), '--gen', gen)
+    run(tool('ssasr_stale_census.py'), '--gen', gen)
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))
@@ -291,7 +365,7 @@ def main():
     if old_text != text:
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
-    keep_unchanged_times(GEN)
+    keep_unchanged_times(gen)
     print('post_codegen: optimised codegen steps done')
 
 

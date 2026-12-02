@@ -20,3 +20,7 @@ bool FramePacingOn() { return false; }
 namespace renut::frame_stats {
 void OnGameThreadWait(double, int) {}
 }  // namespace renut::frame_stats
+
+namespace renut::gpu {
+void Lp3RequestDrawLogBurst() {}  // lp3-nx (2026-11-26): lp3_diag.h's L3+R3 draw-log burst (render/draw.cpp)
+}  // namespace renut::gpu

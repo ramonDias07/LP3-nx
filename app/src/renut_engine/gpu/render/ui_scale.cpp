@@ -13,10 +13,16 @@
 // Recorded like render/smaa.cpp: the utility layout, its bindless tables and push block.
 #include "renut_engine/gpu/render/ui_scale.h"
 
+#include <atomic>
+#include <cstdlib>
 #include <memory>
+#include <string_view>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <plume_render_interface.h>
+#include <rex/cvar.h>
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
@@ -42,7 +48,29 @@
 #include "host_shaders/ui_upscale_ps.dxil.h"
 #endif
 
+// lp3-nx (2026-11-27, t29, docs/diag/t27b-menu.md): the arm menu went from 960x540 to 1280x720 (26 -> 21 fps, a 219 ms
+// hitch at each switch): its frames draw the 3D scene and the tone map but no C77695D32754A122 composite and no HUD.
+REXCVAR_DEFINE_STRING(lp3_renut_scene_end_ps, "4D44F6C80CA0BDE1", "Banjo/Enhancements",
+                      "lp3-nx: pixel shaders (16-digit hex hashes, comma separated) whose draw means the frame draws the "
+                      "3D scene: a frame with one and without the final composite (banjo_renut_smaa_after_ps; LP3's arm "
+                      "menu) stays at the internal resolution and is stretched whole by the present, instead of the "
+                      "whole frame going to the display's resolution after half a second. LP3: 4D44F6C80CA0BDE1, the "
+                      "tone map (every 3D frame of test 27b). Empty: off (as before). Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// lp3-nx (2026-11-28, bench): the t29 fix as a live A/B switch (the in-game bench, docs/diag/bench-recipe.md).
+REXCVAR_DEFINE_BOOL(lp3_renut_scene_end, true, "Banjo/Enhancements",
+                    "lp3-nx: use lp3_renut_scene_end_ps (the t29 arm-menu fix). Off: as test 28. Live");
+std::atomic<bool> g_lp3_scene_end{true};
+static const bool g_lp3_scene_end_reg = [] {
+  rex::cvar::RegisterChangeCallback("lp3_renut_scene_end", [](std::string_view, std::string_view v) {
+    g_lp3_scene_end.store(v == "true", std::memory_order_relaxed);
+  });
+  return true;
+}();
+
 namespace renut::gpu {
+// render/draw.cpp (banjo-nx 2026-11-24): a resolve left in the target's image, settled as at a whole clear.
+void HandOverBeforeWholeWriteLocked(HostSurface *surface);
 namespace {
 
 struct UiScalePass {
@@ -219,6 +247,10 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   const uint32_t source_slot = SurfaceSampleSlotLocked(surface);
   if (!ui || source_slot == kInvalidDescriptor)
     return false;
+  // banjo-nx (2026-11-24, banjo_renut_ui_scale_handover): the pass writes every pixel of the UI target, so a resolve
+  // left in its image (the front buffer) takes that image first, as at a whole clear. Before the framebuffer's check:
+  // the target then has another image (and generation).
+  HandOverBeforeWholeWriteLocked(ui);
   UiScalePass &p = g_pass;
   if (p.target != ui || p.target_generation != ui->generation || !p.framebuffer) {
     const plume::RenderTexture *colors[1] = {ui->texture.get()};
@@ -280,6 +312,38 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   RedirectToUiSurfaceLocked();
   banjo::renut_gpu::CountUiUpscale(true);
   return true;
+}
+
+// lp3-nx (2026-11-28, bench review): the live switch, applied where the cached summary's scene_end is used (draw.cpp:
+// the mark), not in SceneEndPs (read once per shader into DrawSummary and the sort key: a toggle never reached them).
+bool SceneEndLive() { return g_lp3_scene_end.load(std::memory_order_relaxed); }
+
+bool SceneEndPs(uint64_t ps_hash) {
+  // lp3-nx (2026-11-27, t29): parsed as CompositePs parses banjo_renut_smaa_after_ps (render/smaa.cpp); a bad item is
+  // skipped.
+  static const std::vector<uint64_t> list = [] {
+    std::vector<uint64_t> v;
+    const std::string text = REXCVAR_GET(lp3_renut_scene_end_ps);
+    size_t at = 0;
+    while (at < text.size()) {
+      size_t end = text.find(',', at);
+      if (end == std::string::npos)
+        end = text.size();
+      const std::string item = text.substr(at, end - at);
+      char *stop = nullptr;
+      const uint64_t h = item.empty() ? 0 : std::strtoull(item.c_str(), &stop, 16);
+      if (h && stop && *stop == '\0')
+        v.push_back(h);
+      at = end + 1;
+    }
+    RGPU_INFO("[lp3] scene-end pixel shaders: {} (lp3_renut_scene_end_ps \"{}\"{})", v.size(), text,
+              v.empty() ? ": off, frames without the composite go to the display's resolution" : "");
+    return v;
+  }();
+  for (const uint64_t h : list)
+    if (h == ps_hash)
+      return true;
+  return false;
 }
 
 }  // namespace renut::gpu

@@ -10,6 +10,11 @@
 # REXGLUE_SWITCH_NVK_SDK pointing at the Mesa Horizon SDK.
 #==========================================================
 include_guard(GLOBAL)
+# dmc_devil-nx (4858b474): this folder, for patch_nacp_utf8.py (rexglue_switch_add_nro).
+set(_REXGLUE_SWITCH_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "rexglue switch cmake dir")
+# ssasr-nx (2026-11-25; renut-ultimate): nacptool through rexglue_nacp.cmake, with no shell between (a title with "&").
+option(REXGLUE_NACP_SCRIPT "nacptool through rexglue_nacp.cmake, no shell (a title with an &)" ON)
+option(DMC_NACP_UTF8 "The NRO's title, author and version in UTF-8 (patch_nacp_utf8.py after nacptool)" ON)
 
 set(REXGLUE_SWITCH_NVK_SDK "" CACHE PATH
     "portlibs/switch directory of the Mesa Horizon SDK (static NVK driver)")
@@ -101,7 +106,10 @@ if(NOT TARGET rexglue_switch_startup)
         "LINKER:--wrap=armDCacheClean,--wrap=nwindowQueueBuffer,--wrap=bqDequeueBuffer"
         # renut-ultimate (2026-11-16, port 145): async present (switch_perf.cpp, banjo_async_present).
         "LINKER:--wrap=nwindowDequeueBuffer"
-        "LINKER:--wrap=svcSleepThread,--wrap=svcSetThreadCoreMask")
+        "LINKER:--wrap=svcSleepThread,--wrap=svcSetThreadCoreMask"
+        # blur-nx (2026-11-23, the boot crash): deko3d's aborts write rex_crash.log and leave a record on the stack
+        # (switch_perf.cpp, __wrap_diagAbortWithResult).
+        "LINKER:--wrap=diagAbortWithResult")
 endif()
 
 function(rexglue_switch_configure_target target_name)
@@ -173,9 +181,41 @@ function(rexglue_switch_add_nro target_name)
     # Changing the icon must re-run packaging even when executable sources are unchanged.
     set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${ARG_ICON}")
     set(_dir "$<TARGET_FILE_DIR:${target_name}>")
+    # dmc_devil-nx (4858b474): nacptool.exe gets its arguments in the Windows ANSI code page, so a title or author
+    # outside ASCII (the port's author name) reached the NACP as other bytes. The three strings go to a UTF-8 file here and
+    # patch_nacp_utf8.py writes them after nacptool; ASCII strings leave nacptool's file as it is. DMC_NACP_UTF8 OFF, or
+    # no Python: nacptool's bytes alone, as before.
+    set(_nacp_patch_cmd)
+    if(DMC_NACP_UTF8)
+        set(_nacp_meta "${CMAKE_CURRENT_BINARY_DIR}/${target_name}_nacp_meta.txt")
+        file(WRITE "${_nacp_meta}" "${ARG_NAME}\n${ARG_AUTHOR}\n${ARG_VERSION}\n")
+        set(_nacp_py "${Python3_EXECUTABLE}")
+        if(NOT _nacp_py)
+            find_package(Python3 COMPONENTS Interpreter QUIET)
+            set(_nacp_py "${Python3_EXECUTABLE}")
+        endif()
+        if(_nacp_py)
+            set(_nacp_patch_cmd COMMAND "${_nacp_py}" -I "${_REXGLUE_SWITCH_CMAKE_DIR}/patch_nacp_utf8.py"
+                "${_dir}/${target_name}.nacp" "${_nacp_meta}")
+        else()
+            message(STATUS "rexglue: no Python found: ${target_name}.nacp keeps nacptool's bytes (DMC_NACP_UTF8)")
+        endif()
+    endif()
+    # ssasr-nx (2026-11-25): nacptool through rexglue_nacp.cmake (no shell), the title's "&" as __AMP__: cmd.exe split
+    # "Sonic & SEGA All-Stars Racing" at the "&" in the POST_BUILD line. renut-ultimate: REXGLUE_NACP_SCRIPT OFF, the
+    # direct call as before (the same nacptool arguments for a title without "&").
+    if(REXGLUE_NACP_SCRIPT)
+        string(REPLACE "&" "__AMP__" _nacp_name "${ARG_NAME}")
+        set(_nacp_create_cmd COMMAND "${CMAKE_COMMAND}" "-DNACPTOOL=${REXGLUE_NACPTOOL}" "-DNAME=${_nacp_name}"
+            "-DAUTHOR=${ARG_AUTHOR}" "-DVERSION=${ARG_VERSION}" "-DOUT=${_dir}/${target_name}.nacp"
+            -P "${_REXGLUE_SWITCH_CMAKE_DIR}/rexglue_nacp.cmake")
+    else()
+        set(_nacp_create_cmd COMMAND "${REXGLUE_NACPTOOL}" --create "${ARG_NAME}" "${ARG_AUTHOR}" "${ARG_VERSION}"
+            "${_dir}/${target_name}.nacp")
+    endif()
     add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND "${REXGLUE_NACPTOOL}" --create "${ARG_NAME}" "${ARG_AUTHOR}" "${ARG_VERSION}"
-            "${_dir}/${target_name}.nacp"
+        ${_nacp_create_cmd}
+        ${_nacp_patch_cmd}
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${target_name}>"
             "${_dir}/${target_name}.stripped.elf"
         COMMAND "${CMAKE_STRIP}" --strip-all "${_dir}/${target_name}.stripped.elf"

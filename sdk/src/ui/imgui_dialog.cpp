@@ -15,7 +15,11 @@
 
 #include <imgui.h>
 
+#include <rex/logging.h>
+
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 
 namespace rex {
 namespace ui {
@@ -23,9 +27,33 @@ namespace ui {
 // blur-nx (2026-11-18, the game menu): imgui_dialog.h.
 namespace {
 std::atomic<bool> g_game_input_blocked{false};
+// lp3-nx (2026-11-25, test 13's lost input): when the menu that blocks the game's input was last opened or drawn. A menu
+// that opened but is not being drawn (its UI thread busy for a minute) kept every pad from the game, unseen: the block
+// now holds only while the menu was drawn in the last 500 ms.
+std::atomic<int64_t> g_game_input_block_drawn_ms{0};
+std::atomic<bool> g_game_input_block_lapsed_logged{false};
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 }  // namespace
-void SetGameInputBlocked(bool blocked) { g_game_input_blocked.store(blocked, std::memory_order_release); }
-bool GameInputBlocked() { return g_game_input_blocked.load(std::memory_order_acquire); }
+void SetGameInputBlocked(bool blocked) {
+  if (blocked) {
+    NoteGameInputBlockDrawn();
+    g_game_input_block_lapsed_logged.store(false, std::memory_order_relaxed);
+  }
+  g_game_input_blocked.store(blocked, std::memory_order_release);
+}
+void NoteGameInputBlockDrawn() { g_game_input_block_drawn_ms.store(NowMs(), std::memory_order_release); }
+bool GameInputBlocked() {
+  if (!g_game_input_blocked.load(std::memory_order_acquire))
+    return false;
+  if (NowMs() - g_game_input_block_drawn_ms.load(std::memory_order_acquire) <= 500)
+    return true;
+  if (!g_game_input_block_lapsed_logged.exchange(true, std::memory_order_relaxed))
+    REXLOG_WARN("[menu] the game menu is open but has not been drawn for 500 ms: the pads go back to the game");
+  return false;
+}
 
 ImGuiDialog::ImGuiDialog(ImGuiDrawer* imgui_drawer) : imgui_drawer_(imgui_drawer) {
   imgui_drawer_->AddDialog(this);

@@ -9,7 +9,9 @@
                                                      renames the SD's lp3-nx.nro to sd-antigo-<old-name>-<stamp>.nro and
                                                      the new one to lp3-nx.nro
 
-Options: --host 192.168.0.209 --port 5000. Both commands take the two shared Switch locks (wait while either is
+  python -I tools/lp3_switch.py pgo <local folder>   copies the instrumented build's pgo/*.stream counts off the SD (left there)
+
+Options: --host <switch IP> (or the SWITCH_HOST environment variable) --port 5000. Both commands take the two shared Switch locks (wait while either is
 younger than 30 min) and remove them at the end. Nothing is deleted on the SD except files already copied and
 size-checked (pull) or the leftover lp3-nx_novo.nro (push).
 """
@@ -24,8 +26,11 @@ DIAG = os.path.join(os.path.dirname(ROOT), 'diagnostico')                    # t
 DUMP = os.path.join(ROOT, 'out', 'renut_shader_dump')
 
 
+_ARGV = list(sys.argv)  # as given: the commands below see sys.argv without the options
+
+
 def opt(name, default):
-    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+    return _ARGV[_ARGV.index(name) + 1] if name in _ARGV else default
 
 
 def take_locks(what):
@@ -47,7 +52,7 @@ def drop_locks():
 
 def connect():
     ftp = ftplib.FTP()
-    ftp.connect(opt('--host', '192.168.0.209'), int(opt('--port', '5000')), timeout=60)
+    ftp.connect(opt('--host', os.environ.get('SWITCH_HOST', '192.168.0.2')), int(opt('--port', '5000')), timeout=60)
     ftp.login()
     return ftp
 
@@ -172,6 +177,10 @@ def push(src, old):
         if h.hexdigest() != h0:
             sys.exit(f'HASH DIFFERS (local {h0}, back {h.hexdigest()}): nothing renamed')
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M')
+        # lp3-nx (2026-11-28): one reserve NRO on the SD only (the one being replaced); older reserves deleted
+        for n in names:
+            if n.startswith('sd-antigo-') and n.endswith('.nro'):
+                ftp.delete(n)
         if 'lp3-nx.nro' in names:
             ftp.rename('lp3-nx.nro', f'sd-antigo-{old}-{stamp}.nro')
         ftp.rename('lp3-nx_novo.nro', 'lp3-nx.nro')
@@ -179,6 +188,84 @@ def push(src, old):
     finally:
         drop_locks()
     print(f'on the SD: lp3-nx.nro sha256 {h0} (read back, same); old one: sd-antigo-{old}-{stamp}.nro')
+
+
+def get(names, dst):
+    """Copies files of the SD's game folder (left there) into dst: the console's own caches (deko3d_shaders.bin,
+    pipeline_list.bin, deko3d_variants.txt)."""
+    os.makedirs(dst, exist_ok=True)
+    take_locks('get')
+    try:
+        ftp = connect()
+        have = {n: s for n, d, s in listdir(ftp, RD) if not d}
+        for n in names:
+            if n not in have:
+                print(f'{n}: not on the SD')
+                continue
+            lp = os.path.join(dst, n)
+            with open(lp, 'wb') as f:
+                ftp.retrbinary('RETR ' + n, f.write, blocksize=1 << 20)
+            ok = os.path.getsize(lp) == have[n]
+            print(f'{n}: {os.path.getsize(lp)} bytes{"" if ok else " (SIZE DIFFERS from " + str(have[n]) + ")"} -> {lp}')
+        ftp.quit()
+    finally:
+        drop_locks()
+
+
+def pgo(dst):
+    """Copies the PGO counts (instrumented build: <game folder>/pgo/banjo_pgo_<N>.stream) into dst, size-checked, and
+    leaves them on the SD (delete them yourself once merged). Refuses to overwrite a local file."""
+    os.makedirs(dst, exist_ok=True)
+    take_locks('pgo')
+    try:
+        ftp = connect()
+        items = [(n, s) for n, d, s in listdir(ftp, RD + '/pgo') if not d and n.endswith('.stream')]
+        if not items:
+            print('no .stream file in ' + RD + '/pgo')
+        for n, s in items:
+            lp = os.path.join(dst, n)
+            if os.path.exists(lp):
+                sys.exit('exists locally: ' + lp)
+            ftp.cwd(RD + '/pgo')
+            with open(lp, 'wb') as f:
+                ftp.retrbinary('RETR ' + n, f.write, blocksize=1 << 20)
+            ok = os.path.getsize(lp) == s
+            print(f'{n}: {s} bytes{"" if ok else " (SIZE DIFFERS: " + str(os.path.getsize(lp)) + ")"} -> {lp}')
+            if not ok:
+                sys.exit(1)
+        ftp.quit()
+    finally:
+        drop_locks()
+
+
+def put(src, name):
+    """Uploads src as the SD game folder's <name> (through <name>_novo, SHA-256 read back; the old one renamed
+    sd-antigo-<stamp>-<name>)."""
+    data = open(src, 'rb').read()
+    h0 = hashlib.sha256(data).hexdigest()
+    take_locks('put ' + name)
+    try:
+        ftp = connect()
+        ftp.cwd(RD)
+        names = [n for n, d, s in listdir(ftp, RD)]
+        tmp = name + '_novo'
+        if tmp in names:
+            ftp.delete(tmp)
+        with open(src, 'rb') as f:
+            ftp.storbinary('STOR ' + tmp, f, blocksize=1 << 20)
+        h = hashlib.sha256()
+        ftp.retrbinary('RETR ' + tmp, h.update, blocksize=1 << 20)
+        if h.hexdigest() != h0:
+            sys.exit(f'HASH DIFFERS (local {h0}, back {h.hexdigest()}): nothing renamed')
+        old = ''
+        # lp3-nx (2026-11-28): no reserve copies of small files on the SD (the local file is the source); replaced
+        if name in names:
+            ftp.delete(name)
+        ftp.rename(tmp, name)
+        ftp.quit()
+    finally:
+        drop_locks()
+    print(f'on the SD: {name} sha256 {h0} (read back, same){"; old one: " + old if old else ""}')
 
 
 def toml(pairs):
@@ -212,8 +299,17 @@ def toml(pairs):
 
 
 if __name__ == '__main__':
+    # --host/--port (read by opt()) are options of every command, not arguments
+    rest = sys.argv[1:]
+    sys.argv[1:] = [x for i, x in enumerate(rest) if not x.startswith('--') and not (i and rest[i - 1].startswith('--'))]
     if len(sys.argv) >= 3 and sys.argv[1] == 'toml':
         toml(sys.argv[2:])
+    elif len(sys.argv) >= 3 and sys.argv[1] == 'pgo':
+        pgo(sys.argv[2])
+    elif len(sys.argv) >= 4 and sys.argv[1] == 'get':
+        get(sys.argv[3:], sys.argv[2])
+    elif len(sys.argv) >= 4 and sys.argv[1] == 'put':
+        put(sys.argv[2], sys.argv[3])
     elif len(sys.argv) >= 3 and sys.argv[1] == 'pull':
         pull(sys.argv[2])
     elif len(sys.argv) >= 4 and sys.argv[1] == 'push':

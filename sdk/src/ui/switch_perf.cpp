@@ -105,10 +105,34 @@ constexpr u64 kSecondNs = 1000000000ULL;      // tick for the console overlays
 /* internal resolution published to the overlays. The game sets it when choosing the video mode. */
 std::atomic<uint32_t> g_resolution{(1280u << 16) | 720u};
 constexpr u64 kPassiveIntervalNs = 100000000ULL;  // 100 ms, without pausing threads
-// Next to the rexglue logs, in <NRO folder>/logs/rex/.
-std::string StackFlagPath() {
-  return std::string(RexSwitchLogDir()) + "stacks_profile.flag";
+// Next to the rexglue logs (in <NRO folder>/logs/rex/) or directly in <NRO
+// folder>/ (NFSMW-NX style).
+std::string FindStackProfileFlag() {
+  const std::string log_dir = RexSwitchLogDir();
+  std::string nro_dir;
+  constexpr const char kSuffix[] = "logs/rex/";
+  if (log_dir.size() > sizeof(kSuffix) - 1 &&
+      log_dir.compare(log_dir.size() - (sizeof(kSuffix) - 1),
+                      sizeof(kSuffix) - 1, kSuffix) == 0) {
+    nro_dir = log_dir.substr(0, log_dir.size() - (sizeof(kSuffix) - 1));
+  }
+  const std::string candidates[] = {
+      log_dir + "perfil_pilas.flag",
+      log_dir + "stacks_profile.flag",
+      nro_dir.empty() ? std::string() : nro_dir + "perfil_pilas.flag",
+      nro_dir.empty() ? std::string() : nro_dir + "stacks_profile.flag",
+  };
+  for (const std::string &path : candidates) {
+    if (path.empty())
+      continue;
+    if (FILE *flag = std::fopen(path.c_str(), "r")) {
+      std::fclose(flag);
+      return path;
+    }
+  }
+  return {};
 }
+std::atomic<bool> g_stacks_active{false};
 constexpr u64 kReportSeconds = 10;
 /*
  * Let the game start first. This only delays stack sampling and the first report, which read the
@@ -122,6 +146,7 @@ constexpr size_t kFrames = 10;
 constexpr unsigned kCounterCount = 64;
 }  // namespace
 extern "C" const char* RexAppBuildStamp(void);  // port 193: switch_crash_hooks.c (weak), app/src/build_stamp.cpp
+extern "C" uint8_t* RexGmBase(void);            // ssasr-nx (loads batch M1): guest_memory_switch.cpp, the guest window
 namespace {
 // banjo-nx (2026-11-01, the public build; port 230): whether rex_profile.log is written (logging on, or stack
 // sampling).
@@ -162,8 +187,123 @@ struct Sample {
   u64 lr;
   u64 frames[kFrames];  // return addresses along the x29 chain
   u16 slot;
+  // ssasr-nx (2026-11-27, loads batch M1): with switch_profile_addresses, the access of the sampled instruction (kind 0:
+  // not a load or store; size 0: a vector structure access, its size not worked out) and where it falls (AddrClass).
+  u8 ea_kind;
+  u8 ea_size;
+  u8 ea_class;
   u64 tick;  // when it was taken (armGetSystemTick), to separate those from long frames
+  u64 ea;
 };
+
+// ssasr-nx (2026-11-27, loads batch M1: L30, the mirror-window census, with L28's L1 sets, L48's heap placement and
+// L78's line-crossing loads): the TLB test (banjo_tlb_test_s) put a scattered access to the 0xE0000000 view at +34 ns,
+// against +1-4 ns in the others: that view maps the physical memory 0x1000 further on (xmemory.cpp's map_info, the
+// 360's own layout), so its 2 MB chunks never line up with their backing and the kernel maps it with 4 KB pages. Which
+// view the game thread's loads go to says whether that is worth anything. So each sample at a load or store decodes the
+// instruction (A64's load/store class) and works out its address from the paused thread's registers.
+bool g_addr_census = false;
+enum : u8 { kAccNone = 0, kAccLoad = 1, kAccStore = 2, kAccPrefetch = 3 };
+constexpr unsigned kAddrClasses = 12;
+const char* const kAddrClassNames[kAddrClasses] = {
+    "?",          "guest 0-1 MB (cards)", "guest 00-3F",     "guest 40-7F", "guest image 80-9F", "guest A0 (64 KB)",
+    "guest C0 (16 MB)", "guest E0 (4 KB)", "window over 4 GB", "host stack",  "host module",       "host other"};
+
+u64 CtxReg(const ThreadContext& c, unsigned n, bool sp31) {
+  if (n < 29) return c.cpu_gprs[n].x;
+  if (n == 29) return c.fp;
+  if (n == 30) return c.lr;
+  return sp31 ? c.sp : 0;
+}
+
+u64 SignExtend(u64 v, unsigned bits) {
+  const u64 m = u64(1) << (bits - 1);
+  v &= (u64(1) << bits) - 1;
+  return (v ^ m) - m;
+}
+
+// The access of A64 instruction `i` at `pc` with the registers of `c`: its kind, address and size in bytes.
+u8 DecodeAccess(u32 i, u64 pc, const ThreadContext& c, u64& ea, u8& size) {
+  ea = 0;
+  size = 0;
+  if ((i & 0x0A000000u) != 0x08000000u) return kAccNone;  // op0 x1x0: loads and stores
+  const u64 xn = CtxReg(c, (i >> 5) & 31, true);
+  const bool v = (i >> 26) & 1;
+  if ((i & 0x3F000000u) == 0x08000000u) {  // exclusive, acquire, release
+    ea = xn;
+    size = u8(1u << (i >> 30));
+    if ((i >> 21) & 1) size = u8(size * 2);
+    return ((i >> 22) & 1) ? kAccLoad : kAccStore;
+  }
+  if ((i & 0x3B000000u) == 0x18000000u) {  // literal
+    ea = pc + (SignExtend((i >> 5) & 0x7FFFF, 19) << 2);
+    const unsigned opc = i >> 30;
+    if (!v && opc == 3) return kAccPrefetch;
+    size = v ? u8(4u << opc) : u8(opc == 1 ? 8 : 4);
+    return kAccLoad;
+  }
+  if ((i & 0xBE000000u) == 0x0C000000u) {  // vector structures (ld1/st1 and the rest), base only
+    ea = xn;
+    return ((i >> 22) & 1) ? kAccLoad : kAccStore;
+  }
+  if ((i & 0x38000000u) == 0x28000000u) {  // pairs
+    const unsigned opc = i >> 30;
+    const unsigned scale = v ? 2 + opc : (opc == 2 ? 3 : 2);
+    const unsigned mode = (i >> 23) & 3;  // 0 offset (no allocate), 1 post-index, 2 offset, 3 pre-index
+    ea = mode == 1 ? xn : xn + (SignExtend((i >> 15) & 0x7F, 7) << scale);
+    size = u8(2u << scale);
+    return ((i >> 22) & 1) ? kAccLoad : kAccStore;
+  }
+  if ((i & 0x38000000u) == 0x38000000u) {  // one register
+    const unsigned sz = i >> 30, opc = (i >> 22) & 3;
+    const unsigned scale = (v && (opc & 2)) ? 4 : sz;
+    u8 kind;
+    if (!v && sz == 3 && opc == 2) {
+      kind = kAccPrefetch;
+    } else if (v) {
+      kind = (opc & 1) ? kAccLoad : kAccStore;
+    } else {
+      kind = opc == 0 ? kAccStore : kAccLoad;
+    }
+    if ((i >> 24) & 1) {  // unsigned scaled offset
+      ea = xn + (u64((i >> 10) & 0xFFF) << scale);
+    } else if (!((i >> 21) & 1)) {  // unscaled, post-index, unprivileged, pre-index
+      ea = ((i >> 10) & 3) == 1 ? xn : xn + SignExtend((i >> 12) & 0x1FF, 9);
+    } else if (((i >> 10) & 3) == 2) {  // register offset
+      u64 m = CtxReg(c, (i >> 16) & 31, false);
+      const unsigned option = (i >> 13) & 7;
+      if (option == 2) {
+        m = u32(m);
+      } else if (option == 6) {
+        m = u64(s64(s32(u32(m))));
+      }
+      ea = xn + (m << (((i >> 12) & 1) ? scale : 0));
+    } else {
+      return kAccNone;  // the v8.1 atomics: not on this CPU
+    }
+    size = u8(1u << scale);
+    return kind;
+  }
+  return kAccNone;
+}
+
+// Where an address falls: a guest view (the window's 4 GB), past it, the thread's own stack, the executable, the rest.
+u8 AddrClass(u64 ea, u64 sp, u64 gm, u64 image) {
+  if (gm && ea >= gm && ea - gm < 0x100000000ull) {
+    const u64 g = ea - gm;
+    if (g < 0x100000) return 1;
+    if (g < 0x40000000) return 2;
+    if (g < 0x80000000) return 3;
+    if (g < 0xA0000000) return 4;
+    if (g < 0xC0000000) return 5;
+    if (g < 0xE0000000) return 6;
+    return 7;
+  }
+  if (gm && ea >= gm + 0x100000000ull && ea < gm + 0x130000000ull) return 8;
+  if (ea + 0x10000 >= sp && ea < sp + 0x100000) return 9;
+  if (ea >= image && ea < image + 0x10000000) return 10;
+  return 11;
+}
 
 /*
  * Long frame windows. The renderer calls RexSwitchPerfHitch with the interval of every frame over
@@ -419,6 +559,11 @@ std::vector<Count> Histogram(std::vector<u64>& addrs) {
   return out;
 }
 
+// renut-ultimate (with ssasr-nx's thread names): an unnamed guest thread, by either form of its name.
+static bool GuestThreadName(const char* n) {
+  return std::strncmp(n, "XThread", 7) == 0 || std::strncmp(n, "XT@", 3) == 0;
+}
+
 /*
  * Exclusive core (RexSwitchPerfExclusiveCore): once the hottest guest thread ("XThread...", the game's main
  * thread in gameplay) uses more than 60 % of a core, it is pinned to core K alone and every other registered
@@ -434,7 +579,7 @@ void ApplyExclusiveCore(FILE* f, const std::vector<size_t>& order) {
   if (!pinned) {
     for (size_t i : order) {
       const Slot& s = g_slots[i];
-      if (std::strncmp(s.name, "XThread", 7) != 0) continue;
+      if (!GuestThreadName(s.name)) continue;
       if (s.cpu < 60.0) break;
       if (R_SUCCEEDED(svcSetThreadCoreMask(s.handle.load(), k, bit))) {
         pinned = s.handle.load();
@@ -450,7 +595,7 @@ void ApplyExclusiveCore(FILE* f, const std::vector<size_t>& order) {
   if (g_core_render.load(std::memory_order_relaxed) && !raised) {
     for (size_t i : order) {
       const Slot& s = g_slots[i];
-      if (s.handle.load() == pinned || std::strncmp(s.name, "XThread", 7) != 0) continue;
+      if (s.handle.load() == pinned || !GuestThreadName(s.name)) continue;
       if (s.cpu < 35.0) break;
       if (R_SUCCEEDED(svcSetThreadPriority(s.handle.load(), 0x2B))) {
         raised = s.handle.load();
@@ -469,7 +614,7 @@ void ApplyExclusiveCore(FILE* f, const std::vector<size_t>& order) {
     // Light guest threads (audio, streaming: under 35 % of a core) may use the main thread's spare time on K,
     // which leaves cores 0-1 to the ring and render threads. Same priority as the main thread (0x3B): they
     // only run on K while it waits.
-    if (light && std::strncmp(g_slots[i].name, "XThread", 7) == 0 && g_slots[i].cpu < 35.0) {
+    if (light && GuestThreadName(g_slots[i].name) && g_slots[i].cpu < 35.0) {
       if (mask == 0x6 || mask == 0x5 || mask == 0x3) svcSetThreadCoreMask(h, -3, mask | bit);
       continue;
     }
@@ -477,6 +622,169 @@ void ApplyExclusiveCore(FILE* f, const std::vector<size_t>& order) {
     const u64 new_entry = mask & ~bit;
     if (preferred == k || (preferred >= 0 && !(new_entry & (1ull << preferred)))) preferred = -1;
     svcSetThreadCoreMask(h, preferred, new_entry);
+  }
+}
+
+// ssasr-nx (2026-11-27, loads batch M1): the address census's lines, one block per thread with 50 or more samples at a
+// load or store in this window (samples sorted by slot; those waiting in the kernel left out).
+void AddressCensus(FILE* f, const std::vector<Sample>& samples, const std::vector<size_t>& order) {
+  const u64 gm = reinterpret_cast<u64>(RexGmBase());
+  bool header = false;
+  for (size_t i : order) {
+    u32 running = 0, mem = 0, crossing = 0;
+    u32 kinds[4]{}, cls[kAddrClasses]{};
+    std::vector<u32> regions(256, 0);  // the guest's 16 MB regions
+    std::vector<u32> sets(256, 0);     // L1 data sets: host virtual address bits 6-13 (32 KB, 2 ways, 64-byte lines)
+    std::vector<u64> pages, blocks;
+    std::vector<const Sample*> mems;  // loads batch M5: the busiest sets' lines
+    for (const Sample& m : samples) {
+      if (m.slot != i || AfterSvc(m.pc)) continue;
+      ++running;
+      if (!m.ea_kind) continue;
+      ++mem;
+      mems.push_back(&m);
+      ++kinds[m.ea_kind & 3];
+      ++cls[m.ea_class < kAddrClasses ? m.ea_class : 0];
+      if (m.ea_size && (m.ea & 63) + m.ea_size > 64) ++crossing;
+      if (m.ea_class >= 1 && m.ea_class <= 7) ++regions[u32((m.ea - gm) >> 24) & 255];
+      ++sets[(m.ea >> 6) & 255];
+      pages.push_back(m.ea >> 12);
+      blocks.push_back(m.ea >> 21);
+    }
+    if (mem < 50) continue;
+    if (!header) {
+      std::fprintf(f, "\n== addresses at the sampled loads and stores (switch_profile_addresses) ==\n");
+      header = true;
+    }
+    std::sort(pages.begin(), pages.end());
+    std::sort(blocks.begin(), blocks.end());
+    const size_t npages = size_t(std::unique(pages.begin(), pages.end()) - pages.begin());
+    const size_t nblocks = size_t(std::unique(blocks.begin(), blocks.end()) - blocks.begin());
+    const Slot& s = g_slots[i];
+    std::fprintf(f,
+                 "-- thread \"%s\": %u samples running, %u at a load or store (%u loads, %u stores, %u prefetches), %u "
+                 "crossing a 64-byte line; %zu distinct 4 KB pages, %zu distinct 2 MB blocks\n",
+                 s.name[0] ? s.name : "?", running, mem, kinds[kAccLoad], kinds[kAccStore], kinds[kAccPrefetch],
+                 crossing, npages, nblocks);
+    std::fprintf(f, "   where:");
+    for (unsigned c = 1; c < kAddrClasses; ++c) {
+      if (cls[c]) std::fprintf(f, " %s %.1f%% (%u);", kAddrClassNames[c], double(cls[c]) * 100.0 / double(mem), cls[c]);
+    }
+    if (cls[0]) std::fprintf(f, " ? %u;", cls[0]);
+    std::fputc('\n', f);
+    std::vector<std::pair<u32, u32>> top;
+    for (u32 r = 0; r < 256; ++r) {
+      if (regions[r]) top.push_back({regions[r], r});
+    }
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::fprintf(f, "   guest 16 MB regions (%zu):", top.size());
+    for (size_t k = 0; k < top.size() && k < 16; ++k) {
+      std::fprintf(f, " %08X %.1f%%", top[k].second << 24, double(top[k].first) * 100.0 / double(mem));
+    }
+    std::fputc('\n', f);
+    top.clear();
+    for (u32 r = 0; r < 256; ++r) {
+      if (sets[r]) top.push_back({sets[r], r});
+    }
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::fprintf(f, "   L1 sets used %zu of 256; the most in one set:", top.size());
+    for (size_t k = 0; k < top.size() && k < 8; ++k) {
+      std::fprintf(f, " %u (set %02X)", top[k].first, top[k].second);
+    }
+    std::fputc('\n', f);
+    // ssasr-nx (2026-11-27, loads batch M6): the executable's most sampled lines (its globals, tables, literal pools),
+    // as image offsets for the map file: which of them are read-only data, the one place L26 found a TLB cost.
+    {
+      std::vector<std::pair<u64, u32>> lines;
+      for (const Sample* m : mems) {
+        if (m->ea_class != 10) continue;
+        const u64 line = (m->ea - g_base) >> 6;
+        auto it = std::find_if(lines.begin(), lines.end(), [line](const auto& p) { return p.first == line; });
+        if (it != lines.end()) {
+          ++it->second;
+        } else if (lines.size() < 512) {
+          lines.push_back({line, 1});
+        }
+      }
+      std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+      std::fprintf(f, "   module lines (%zu):", lines.size());
+      for (size_t k = 0; k < lines.size() && k < 16; ++k) {
+        std::fprintf(f, " %u image+0x%" PRIx64 ";", lines[k].second, lines[k].first << 6);
+      }
+      std::fputc('\n', f);
+    }
+    // ssasr-nx (2026-11-27, loads batch L80): the rest (not guest memory, the thread's stack or the executable: the
+    // host heap, PPCContext, the renderer's memory) by the kernel's region (svcQueryMemory, here in the report, not in
+    // the sampler): its type, permissions and attributes, so a read of uncached or device-mapped memory (a GPU buffer
+    // read back on the CPU: hundreds of ns a line) would show.
+    {
+      struct Region {
+        u64 addr, size;
+        u32 type, attr, perm, samples, loads;
+      };
+      std::vector<Region> regs;
+      u32 rest = 0;
+      for (const Sample* m : mems) {
+        if (m->ea_class != 11) continue;
+        ++rest;
+        auto it = std::find_if(regs.begin(), regs.end(),
+                               [m](const Region& r) { return m->ea >= r.addr && m->ea - r.addr < r.size; });
+        if (it == regs.end()) {
+          MemoryInfo mi{};
+          u32 pi = 0;
+          if (regs.size() >= 256 || R_FAILED(svcQueryMemory(&mi, &pi, m->ea)) || mi.size == 0) continue;
+          regs.push_back({mi.addr, mi.size, mi.type, mi.attr, mi.perm, 0, 0});
+          it = regs.end() - 1;
+        }
+        ++it->samples;
+        if ((m->ea_kind & 3) == kAccLoad) ++it->loads;
+      }
+      std::sort(regs.begin(), regs.end(), [](const Region& a, const Region& b) { return a.samples > b.samples; });
+      u32 uncached = 0, device = 0;
+      for (const Region& r : regs) {
+        if (r.attr & MemAttr_IsUncached) uncached += r.samples;
+        if (r.attr & MemAttr_IsDeviceMapped) device += r.samples;
+      }
+      std::fprintf(f, "   the rest by region (%zu regions, %u samples; uncached %u, device-mapped %u):", regs.size(),
+                   rest, uncached, device);
+      for (size_t k = 0; k < regs.size() && k < 8; ++k) {
+        const Region& r = regs[k];
+        std::fprintf(f, " %u (%u loads) 0x%" PRIx64 "+%" PRIu64 " KB type %u attr %X perm %X;", r.samples, r.loads,
+                     r.addr, r.size >> 10, r.type, r.attr, r.perm);
+      }
+      std::fputc('\n', f);
+    }
+    // ssasr-nx (2026-11-27, loads batch M5): the distinct lines of the three busiest sets, with their samples and
+    // places (guest address, image+offset, stack, or the host address): one line many times is a hot line; three or
+    // more, each often, in a 2-way set is a conflict.
+    for (size_t k = 0; k < top.size() && k < 3; ++k) {
+      std::vector<std::pair<u64, u32>> lines;  // (line address, samples)
+      u8 line_class[16]{};
+      for (const Sample* m : mems) {
+        if (((m->ea >> 6) & 255) != top[k].second) continue;
+        const u64 line = m->ea >> 6;
+        auto it = std::find_if(lines.begin(), lines.end(), [line](const auto& p) { return p.first == line; });
+        if (it != lines.end()) {
+          ++it->second;
+        } else if (lines.size() < 16) {
+          line_class[lines.size()] = m->ea_class;
+          lines.push_back({line, 1});
+        }
+      }
+      std::fprintf(f, "   set %02X: %zu lines:", top[k].second, lines.size());
+      for (size_t j = 0; j < lines.size() && j < 8; ++j) {
+        const u64 a = lines[j].first << 6;
+        const u8 c = line_class[j];
+        if (c >= 1 && c <= 7) {
+          std::fprintf(f, " %u guest %08X;", lines[j].second, u32(a - gm));
+        } else if (c == 10) {
+          std::fprintf(f, " %u image+0x%" PRIx64 ";", lines[j].second, a - g_base);
+        } else {
+          std::fprintf(f, " %u %s 0x%" PRIx64 ";", lines[j].second, c < kAddrClasses ? kAddrClassNames[c] : "?", a);
+        }
+      }
+      std::fputc('\n', f);
+    }
   }
 }
 
@@ -612,29 +920,33 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
   // session ran overclocked and with which CPU limit it was measured: performance tests run without
   // overclock.
   {
+    // lp3-nx (2026-11-29, t50, like XMOW 0.1.34e sdk-g2 switch_perf.cpp): sessions opened, read and closed per report,
+    // one at a time. They used to stay open for good (3 clkrst sessions in pcv, 2 ts sessions in ptm); pcv's session pool
+    // is small, and XMOW's test 41 ended in a pcv fatal (2011-0102, out of session memory, ptm and sys-clk going down)
+    // with persistent sessions next to the clock tool's. LP3 t49 froze the whole console with these 3 kept open while the
+    // boost worker opened 3 more 4x a second against HorizonOC.
     static bool started = false;
     static bool has_clkrst = false;
-    static ClkrstSession sessions[3]{};
     static u64 cores_mask = 0;
     if (!started) {
       started = true;
       if (R_FAILED(svcGetInfo(&cores_mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) {
         cores_mask = 0;
       }
-      if (R_SUCCEEDED(clkrstInitialize())) {
-        static const PcvModuleId modules[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
-        has_clkrst = true;
-        for (unsigned i = 0; i < 3; ++i) {
-          if (R_FAILED(clkrstOpenSession(&sessions[i], modules[i], 3))) {
-            has_clkrst = false;
-          }
-        }
-      }
+      has_clkrst = R_SUCCEEDED(clkrstInitialize());
     }
     u32 hz[3] = {0, 0, 0};
+    bool clkrst_ok = has_clkrst;
     if (has_clkrst) {
+      static const PcvModuleId modules[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
       for (unsigned i = 0; i < 3; ++i) {
-        clkrstGetClockRate(&sessions[i], &hz[i]);
+        ClkrstSession session{};
+        if (R_SUCCEEDED(clkrstOpenSession(&session, modules[i], 3))) {
+          clkrstGetClockRate(&session, &hz[i]);
+          clkrstCloseSession(&session);
+        } else {
+          clkrst_ok = false;
+        }
       }
     }
     unsigned cores = 0;
@@ -647,26 +959,35 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
     // charging IC.
     static bool ts_started = false;
     static bool has_ts = false;
-    static TsSession ts_soc{}, ts_board{};
     if (!ts_started) {
       ts_started = true;
-      if (R_SUCCEEDED(tsInitialize())) {
-        has_ts = R_SUCCEEDED(tsOpenSession(&ts_soc, TsDeviceCode_LocationExternal)) &&
-                 R_SUCCEEDED(tsOpenSession(&ts_board, TsDeviceCode_LocationInternal));
-      }
+      has_ts = R_SUCCEEDED(tsInitialize());
     }
+    // lp3-nx (2026-11-29, t50, like XMOW 0.1.34e): the ts sessions too, opened and closed per report.
     float degrees_soc = 0.0f, degrees_board = 0.0f;
+    bool ts_ok = has_ts;
     if (has_ts) {
-      tsSessionGetTemperature(&ts_soc, &degrees_soc);
-      tsSessionGetTemperature(&ts_board, &degrees_board);
+      TsSession ts{};
+      if (R_SUCCEEDED(tsOpenSession(&ts, TsDeviceCode_LocationExternal))) {
+        tsSessionGetTemperature(&ts, &degrees_soc);
+        tsSessionClose(&ts);
+      } else {
+        ts_ok = false;
+      }
+      if (R_SUCCEEDED(tsOpenSession(&ts, TsDeviceCode_LocationInternal))) {
+        tsSessionGetTemperature(&ts, &degrees_board);
+        tsSessionClose(&ts);
+      } else {
+        ts_ok = false;
+      }
     }
     std::fprintf(f,
                  "     clocks: CPU %.1f MHz, GPU %.1f MHz, memory %.1f MHz%s | process cores %u "
                  "(mask 0x%llX) | SoC %.1f C, board %.1f C%s\n",
                  double(hz[0]) / 1.0e6, double(hz[1]) / 1.0e6, double(hz[2]) / 1.0e6,
-                 has_clkrst ? "" : " (clkrst not available)", cores,
+                 clkrst_ok ? "" : " (clkrst not available)", cores,
                  (unsigned long long)cores_mask, double(degrees_soc), double(degrees_board),
-                 has_ts ? "" : " (ts not available)");
+                 ts_ok ? "" : " (ts not available)");
     // banjo-nx (2026-10-27): the system core (4-core mode, threading_switch.h): how much of it nobody used over the
     // interval (sampled by the audio output thread, which runs there), and the mode.
     const int system_core = RexSwitchSystemCore();
@@ -819,6 +1140,8 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
       }
     }
   }
+
+  if (g_addr_census) AddressCensus(f, samples, order);  // ssasr-nx (loads batch M1)
 
   for (size_t i : order) {
     const Slot& s = g_slots[i];
@@ -1133,15 +1456,20 @@ void ProfilerMain(void*) {
   // Invasive sampling is only enabled explicitly, for diagnostics.
   // The normal mode keeps FPS, CPU and counters, without stopping the game.
   bool sample_stacks = false;
-  if (FILE* flag = std::fopen(StackFlagPath().c_str(), "r")) {
+  const std::string flag_path = FindStackProfileFlag();  // asura-nx
+  if (!flag_path.empty()) {
     sample_stacks = true;
-    std::fclose(flag);
   }
   // banjo-nx (as futari-nx): also from the config, so a profiling config works without copying the flag file to
   // the SD card (the title defines the cvar switch_profile_stacks).
   {
     const std::string value = rex::cvar::GetFlagByName("switch_profile_stacks");
     if (value == "true" || value == "1") sample_stacks = true;
+  }
+  g_stacks_active.store(sample_stacks, std::memory_order_relaxed);  // asura-nx (RexSwitchPerfStacksActive)
+  {  // ssasr-nx (2026-11-27, loads batch M1): the address census (the title's cvar switch_profile_addresses)
+    const std::string value = rex::cvar::GetFlagByName("switch_profile_addresses");
+    g_addr_census = sample_stacks && (value == "true" || value == "1");
   }
   // blur-nx (2026-11-16, the 15 ms batch): the interval between two stack samples, from the title's cvar
   // switch_profile_stacks_ms (1 when it has none). Each sample pauses one game thread (svcSetThreadActivity), reads its
@@ -1230,6 +1558,12 @@ void ProfilerMain(void*) {
         out.lr = ctx.lr;
         out.slot = static_cast<u16>(idx);
         out.tick = armGetSystemTick();
+        // ssasr-nx (loads batch M1): the sampled instruction's access (it has not run yet: its registers are its inputs)
+        if (g_addr_census && InText(out.pc) && (out.pc & 3) == 0) {
+          out.ea_kind = DecodeAccess(*reinterpret_cast<const u32*>(out.pc), out.pc, ctx, out.ea, out.ea_size);
+          if (out.ea_kind)
+            out.ea_class = AddrClass(out.ea, ctx.sp, reinterpret_cast<u64>(RexGmBase()), g_base);
+        }
         // The stack, with the thread still paused: it is our own memory and
         // there are no locks. Only frames within the region of its sp.
         MemoryInfo smi;
@@ -1362,11 +1696,184 @@ Result __wrap_nvGpuChannelKickoff(NvGpuChannel* c) {
   return rc;
 }
 
+/*
+ * blur-nx (2026-11-23, the boot crash of 17:32:19; the user: "fix the crash"): deko3d's dkMemBlockCreate aborts the
+ * process when nvMapCreate or the GPU mapping (nvAddressSpaceMap -> nvioctlNvhostAsGpu_MapBufferEx) fails: its
+ * MemBlock::initialize returns DkResult_Fail and dkMemBlockCreate calls RaiseError -> diagAbortWithResult (2359-0001),
+ * with no failure path for the caller. It failed as the title screen loaded, three audout appends refused as ring-full
+ * (0x1099: the audio service had stopped taking buffers) just before, as in the 11-13 21:16 crash during a race load.
+ * So a failed call is made again, after waits of 1, 2, 4 ... 250 ms, for up to switch_nv_map_retry_ms (libnx's
+ * nvMapCreate closes its handle when it fails; a GPU mapping that failed leaves nothing behind), and each failure, saved
+ * or not, is reported through RexSwitchNvRetryLogHook (plume's deko3d log) with the result codes, the time, the
+ * process's unused memory and its count of memory regions. The last one is kept for __wrap_diagAbortWithResult below.
+ */
+void (*RexSwitchNvRetryLogHook)(const char* line) = nullptr;
+
+struct RexNvFailure {
+  u32 seq, which;           // which: 1 nvMapCreate, 2 the GPU mapping (MapBufferEx)
+  u32 rc_first, rc_last;    // the first failure, the last call's result
+  u32 calls, ok, ms;        // calls made, whether the last succeeded, the time from the first failure
+  u32 flags_kind;           // nvMapCreate: kind | cacheable << 31; MapBufferEx: flags | kind << 16
+  u64 size, addr;           // nvMapCreate: the CPU address; MapBufferEx: the nvmap handle
+};
+static std::atomic<u32> g_rex_nv_fail_seq{0};
+static RexNvFailure g_rex_nv_last_fail{};
+static std::atomic<s64> g_rex_nv_retry_ms{-1};
+
+static u32 RexNvRetryBudgetMs(void) {
+  s64 v = g_rex_nv_retry_ms.load(std::memory_order_relaxed);
+  if (v < 0) {
+    const std::string s = rex::cvar::GetFlagByName("switch_nv_map_retry_ms");
+    v = s.empty() ? 10000 : std::strtol(s.c_str(), nullptr, 10);
+    if (v < 0) v = 0;
+    g_rex_nv_retry_ms.store(v, std::memory_order_relaxed);
+  }
+  return static_cast<u32>(v);
+}
+
+// blur_nv_fail_inject (Blur's cvar, a test): every this many pins and GPU mappings, the first call is failed here
+// (LibnxNvidiaError_Timeout, without reaching nvservices) so the second tries above are seen to work. Read at the first
+// call (the config is loaded before deko3d's device is made).
+static std::atomic<s64> g_rex_nv_inject{-1};
+static std::atomic<u32> g_rex_nv_inject_calls{0};
+static bool RexNvInjectFailure(void) {
+  s64 k = g_rex_nv_inject.load(std::memory_order_relaxed);
+  if (k < 0) {
+    const std::string s = rex::cvar::GetFlagByName("blur_nv_fail_inject");
+    k = s.empty() ? 0 : std::strtol(s.c_str(), nullptr, 10);
+    if (k < 0) k = 0;
+    g_rex_nv_inject.store(k, std::memory_order_relaxed);
+  }
+  return k > 0 && (g_rex_nv_inject_calls.fetch_add(1, std::memory_order_relaxed) + 1) % static_cast<u32>(k) == 0;
+}
+
+// The process's memory regions as svcQueryMemory lists them (the kernel's blocks after merging), and those with an
+// attribute set (device-shared, uncached, locked).
+static void RexCountMemoryRegions(u32& regions, u32& with_attr) {
+  regions = with_attr = 0;
+  MemoryInfo mi;
+  u32 page_info = 0;
+  u64 addr = 0;
+  while (regions < 200000) {
+    if (R_FAILED(svcQueryMemory(&mi, &page_info, addr)) || mi.size == 0) break;
+    ++regions;
+    if (mi.type != MemType_Unmapped && mi.attr != 0) ++with_attr;
+    const u64 next = mi.addr + mi.size;
+    if (next <= addr) break;
+    addr = next;
+  }
+}
+
+}  // extern "C" (a template cannot have C linkage)
+template <typename Call>
+static Result RexNvRetry(u32 which, Result rc, u64 size, u64 addr, u32 flags_kind, Call&& call) {
+  const u64 t0 = armGetSystemTick();
+  const u32 budget = RexNvRetryBudgetMs();
+  const Result first = rc;
+  u32 calls = 1;
+  u64 wait_ms = 1;
+  while (R_FAILED(rc)) {
+    const u64 spent = armTicksToNs(armGetSystemTick() - t0) / 1000000ULL;
+    if (spent >= budget) break;
+    __real_svcSleepThread(static_cast<s64>(std::min<u64>(wait_ms, budget - spent)) * 1000000LL);
+    wait_ms = std::min<u64>(wait_ms * 2, 250);
+    rc = call();
+    ++calls;
+  }
+  RexNvFailure f{};
+  f.seq = g_rex_nv_fail_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+  f.which = which;
+  f.rc_first = first;
+  f.rc_last = rc;
+  f.calls = calls;
+  f.ok = R_SUCCEEDED(rc) ? 1 : 0;
+  f.ms = static_cast<u32>(armTicksToNs(armGetSystemTick() - t0) / 1000000ULL);
+  f.flags_kind = flags_kind;
+  f.size = size;
+  f.addr = addr;
+  g_rex_nv_last_fail = f;
+  if (RexSwitchNvRetryLogHook) {
+    u64 total = 0, used = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    u32 regions = 0, with_attr = 0;
+    RexCountMemoryRegions(regions, with_attr);
+    char line[384];
+    snprintf(line, sizeof(line),
+             "nv failure %u: %s of %" PRIu64 " KiB (%s 0x%" PRIx64 ", 0x%X) failed with 0x%X (%04u-%04u): %s after "
+             "%u calls in %u ms (the last 0x%X); process %" PRIu64 " MB unused, %u memory regions (%u with an attribute)",
+             f.seq, which == 1 ? "nvMapCreate" : "the GPU mapping", size >> 10, which == 1 ? "at" : "nvmap handle",
+             addr, flags_kind, first, 2000 + R_MODULE(first), R_DESCRIPTION(first),
+             f.ok ? "made" : "STILL FAILING", calls, f.ms, rc, total > used ? (total - used) >> 20 : 0, regions,
+             with_attr);
+    RexSwitchNvRetryLogHook(line);
+  }
+  return rc;
+}
+extern "C" {
+
 Result __wrap_nvMapCreate(NvMap* m, void* cpu_addr, u32 size, u32 align, NvKind kind, bool is_cpu_cacheable) {
   const u64 from = armGetSystemTick();
-  const Result rc = __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable);
+  Result rc = RexNvInjectFailure() ? MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout)
+                                   : __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable);
+  if (R_FAILED(rc)) {
+    rc = RexNvRetry(1, rc, size, reinterpret_cast<u64>(cpu_addr),
+                    static_cast<u32>(kind) | (is_cpu_cacheable ? 0x80000000u : 0u),
+                    [&] { return __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable); });
+  }
   Note(is_cpu_cacheable ? kNvMapCached : kNvMapNoCache, from, size);
   return rc;
+}
+
+/*
+ * blur-nx (2026-11-23): deko3d's errors end in diagAbortWithResult, which writes nothing: the 17:32:19 crash left an
+ * empty rex_crash.log, and Atmosphère's report dumps only the first 0x100 bytes of the thread's TLS (plume's DKBLOCK1
+ * crumb is at 0x138). Here rex_crash.log is written first (the reason with the last nv failure, the stack, the recent
+ * stderr), and a record ("RXABORT1": the result, the last nv failure, the crumb) is left in this frame, which the
+ * report's stack dump (0x100 bytes from the break's stack pointer, 32 below this frame) shows. abort() and the exit hook
+ * (Module_Libnx 101 and 103) have written rex_crash.log already.
+ */
+void __real_diagAbortWithResult(Result res) NX_NORETURN;
+void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump* ctx, u64 stack, u64 pc);
+
+static __attribute__((noinline)) void RexAbortReport(Result res, u64 frame, u64 pc) {
+  if (R_MODULE(res) == Module_Libnx && (R_DESCRIPTION(res) == 101 || R_DESCRIPTION(res) == 103)) return;
+  const RexNvFailure f = g_rex_nv_last_fail;
+  char reason[320];
+  if (f.seq) {
+    snprintf(reason, sizeof(reason),
+             "diagAbortWithResult(0x%X = %04u-%04u); the last nv failure (%u): %s of %" PRIu64 " KiB, 0x%" PRIx64
+             ", 0x%X: 0x%X first, 0x%X last, %u calls, %u ms, %s",
+             res, 2000 + R_MODULE(res), R_DESCRIPTION(res), f.seq, f.which == 1 ? "nvMapCreate" : "the GPU mapping",
+             f.size >> 10, f.addr, f.flags_kind, f.rc_first, f.rc_last, f.calls, f.ms, f.ok ? "made" : "not made");
+  } else {
+    snprintf(reason, sizeof(reason), "diagAbortWithResult(0x%X = %04u-%04u); no nv failure before it", res,
+             2000 + R_MODULE(res), R_DESCRIPTION(res));
+  }
+  RexSwitchCrashLog(reason, NULL, frame, pc);
+}
+
+NX_NORETURN void __wrap_diagAbortWithResult(Result res) {
+  struct Record {
+    char magic[8];
+    u32 res;
+    RexNvFailure nv;
+    u8 crumb[0x44];
+  };
+  volatile Record r;
+  const char magic[8] = {'R', 'X', 'A', 'B', 'O', 'R', 'T', '1'};
+  for (int i = 0; i < 8; ++i) r.magic[i] = magic[i];
+  r.res = res;
+  const RexNvFailure f = g_rex_nv_last_fail;
+  const u8* fb = reinterpret_cast<const u8*>(&f);
+  volatile u8* rb = reinterpret_cast<volatile u8*>(&r.nv);
+  for (size_t i = 0; i < sizeof(f); ++i) rb[i] = fb[i];
+  const volatile u8* tls = static_cast<const volatile u8*>(armGetTls()) + 0x138;
+  for (size_t i = 0; i < sizeof(r.crumb); ++i) r.crumb[i] = tls[i];
+  RexAbortReport(res, reinterpret_cast<u64>(__builtin_frame_address(0)),
+                 reinterpret_cast<u64>(__builtin_return_address(0)));
+  __asm__ volatile("" : : "r"(&r) : "memory");
+  __real_diagAbortWithResult(res);
 }
 
 Result __wrap_nvAddressSpaceAllocFixed(NvAddressSpace* a, bool sparse, u64 size, iova_t iova) {
@@ -1379,8 +1886,16 @@ Result __wrap_nvAddressSpaceAllocFixed(NvAddressSpace* a, bool sparse, u64 size,
 Result __wrap_nvioctlNvhostAsGpu_MapBufferEx(u32 fd, u32 flags, u32 kind, u32 nvmap_handle, u32 page_size,
                                              u64 buffer_offset, u64 mapping_size, u64 input_offset, u64* offset) {
   const u64 from = armGetSystemTick();
-  const Result rc = __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset,
-                                                          mapping_size, input_offset, offset);
+  Result rc = RexNvInjectFailure() ? MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout)
+                                   : __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size,
+                                                                           buffer_offset, mapping_size, input_offset,
+                                                                           offset);
+  if (R_FAILED(rc)) {  // blur-nx (2026-11-23): see RexNvRetry
+    rc = RexNvRetry(2, rc, mapping_size, nvmap_handle, (flags & 0xFFFF) | (kind << 16), [&] {
+      return __real_nvioctlNvhostAsGpu_MapBufferEx(fd, flags, kind, nvmap_handle, page_size, buffer_offset,
+                                                   mapping_size, input_offset, offset);
+    });
+  }
   Note(kMappingGpu, from, mapping_size);
   return rc;
 }
@@ -1604,6 +2119,11 @@ void __wrap_svcSleepThread(s64 nano) {
  * shadow, 4 = SEH. 28..32 = draws per surface width from IssueDraw
  * (1600 or more, 1280-1599, 640-1279, 256-639, under 256).
  */
+// asura-nx: whether stack sampling runs (the profiler overlay's pacing panel says it).
+bool RexSwitchPerfStacksActive(void) {
+  return g_stacks_active.load(std::memory_order_relaxed);
+}
+
 // A long frame, in armGetSystemTick ticks (see WindowHitch).
 void RexSwitchPerfHitch(u64 start, u64 end) {
   const u32 i = g_num_hitches.fetch_add(1);

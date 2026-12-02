@@ -92,6 +92,9 @@ struct ShaderRecord {
     bool exports = false;
     bool bound_fetches = false;
     bool composite = false;  // banjo-nx (2026-10-23, batch 6): a pixel shader of the frame's final composite (CompositePs)
+    // lp3-nx (2026-11-27, t29): a scene-end pixel shader (render/ui_scale.h SceneEndPs): drawn by DrawStateLocked, which
+    // notes it (NoteSceneEndLocked), so kept off the fast path, packets and merges as the composite is.
+    bool scene_end = false;
     bool skin_once = false;  // banjo-nx (2026-10-27): a vertex shader of banjo_deko3d_skin_once's (IsSkinOnceVs)
     bool known = false;
     bool has_literals = false;  // banjo-nx (2026-10-27): the cache entry's literalCount != 0 (known summaries)
@@ -99,6 +102,9 @@ struct ShaderRecord {
     // a miss on the host shader at most vertex shader changes), -1 until a draw asks; the host is set once per record.
     int8_t reads_vertex_id = -1;
     u32 valid[8] = {};  // the groups' registers (a whole upload's 'valid'; the first upload only)
+    // deadpool-nx (deadpool_whole_sparse_streams): the input locations the vertex shader reads through the input layout
+    // (bit per location; ~0: all, with the key off or without a cache entry).
+    u32 vs_input_locations = ~0u;
   };
   mutable DrawSummary draw_summary;
   // banjo-nx (banjo_gpu_bool_spec): the bools the shader's SPIR-V specialises (ShaderBoolSpecMask), read on the
@@ -151,7 +157,12 @@ void ReleaseGuestShaderLocked(u32 shader_va);
 // change is queued after that item.
 bool InPlaceShaderEntry(u32 shader_va, RecordKind kind, const ShaderCacheEntry **entry);
 void ForgetInPlaceShader(u32 shader_va);
-void NoteInPlaceShader(u32 shader_va, RecordKind kind, const ShaderCacheEntry *entry);  // RegisterGuestShader's
+void NoteInPlaceShader(u32 shader_va, RecordKind kind, const ShaderCacheEntry *entry,
+                       uint64_t hash);  // RegisterGuestShader's
+// lp3-nx (2026-11-27, t27): the container hash (HashShaderContainer) of an in-place shader, from the same map; false
+// when none is registered there. For game-thread code that needs a shader's identity even when the cache lacks it
+// (occlusion.cpp GuestBox: LP3's VS are all in place, FindRecord never finds them).
+bool InPlaceShaderHash(u32 shader_va, RecordKind kind, uint64_t *hash);
 
 // Fills a declaration's host input layout and layout hash from its elements.
 void BuildDeclarationLayout(VertexDeclarationRecord &declaration);
@@ -159,6 +170,13 @@ void BuildDeclarationLayout(VertexDeclarationRecord &declaration);
 // The vertex shader's fetch declaration (see ShaderRecord::fetch_declaration).
 // Requires State().mutex.
 const VertexDeclarationRecord *ShaderFetchDeclarationLocked(ShaderRecord &vs);
+
+// S4ep2-XBLA-nx (s4ep2_merge_shader_inputs, d3d/hooks/shader.cpp): the device's declaration plus, for each vertex shader
+// input it has no element for (same usage and index), the element the shader's own vfetch describes (its stream, offset
+// and format). The draw paths call it only with the key on (render/draw.cpp S4ep2MergeShaderInputsOn). Requires
+// State().mutex.
+const VertexDeclarationRecord *DeclarationWithShaderInputsLocked(const VertexDeclarationRecord *declaration,
+                                                                 ShaderRecord &vs);
 
 // The shader's host object, building it on first call. nullptr if the shader
 // is missing from the cache or creation failed. Requires State().mutex.

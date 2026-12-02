@@ -80,6 +80,16 @@ ShaderTable &Table() {
     t.entries = g_shaderCacheEntries;
     t.count = g_shaderCacheEntryCount;
 #if defined(PLUME_DEKO3D)
+    // lp3-nx (2026-11-27, shader_pak): when this scope ends (either return below), the active table's vertex inputs and
+    // literals move into arrays with room for the SD package's shaders (FindShaderEntry's last resort), before any entry
+    // is given out. Nothing without a package.
+    struct AdoptPak {
+      ShaderTable &t;
+      ~AdoptPak() {
+        banjo::renut_gpu::deko3d::PakAdoptArrays(t.entries, t.count, &g_activeShaderVertexInputs,
+                                                 &g_activeShaderLiterals);
+      }
+    } adopt_pak{t};
     // Not IsDeko3D(): the pipeline list can look shaders up before the device is made (and the Switch build has only
     // the deko3d back end).
     if (!banjo::renut_gpu::deko3d::InstalledShaderTable(t.merged_entries, t.merged_inputs, t.merged_literals))
@@ -142,7 +152,15 @@ const ShaderCacheEntry *FindShaderEntry(uint64_t hash) {
   const ShaderCacheEntry *end = begin + table.count;
   const ShaderCacheEntry *it = std::lower_bound(
       begin, end, hash, [](const ShaderCacheEntry &e, uint64_t h) { return e.hash < h; });
-  return (it != end && it->hash == hash) ? it : nullptr;
+  if (it != end && it->hash == hash)
+    return it;
+#if defined(PLUME_DEKO3D)
+  // lp3-nx (2026-11-27, shader_pak): one the NRO lacks from the SD package (one card read the first time, on this
+  // thread: the guest's creating the shader or a prebuild worker; then kept). Null without a package.
+  return banjo::renut_gpu::deko3d::PakFindEntry(hash);
+#else
+  return nullptr;
+#endif
 }
 
 void ShaderBoolSpecMask(const ShaderCacheEntry &entry, uint32_t mask[8]) {

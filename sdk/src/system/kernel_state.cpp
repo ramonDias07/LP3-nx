@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -65,6 +66,12 @@ REXCVAR_DEFINE_BOOL(kernel_u64_args_whole, false, "Kernel",
                     "(XamFormatDateString / XamFormatTimeString's FILETIME, XamNotifyCreateListener's mask, an XUID). "
                     "false: the low word, as before");
 // tw2de_nx (2026-10-31): the overlapped's event reset as the deferred operation starts, as the console (and Windows) do.
+// deadpool-nx (v1.0.1, 25a2e309).
+REXCVAR_DEFINE_BOOL(deadpool_overlapped_result_last, true, "Kernel",
+                    "deadpool-nx: a completed overlapped's extended error and length are stored before its result, with "
+                    "a release fence between, so a guest that polls the result (XHasOverlappedIoCompleted) on another "
+                    "core then reads the new length. false: the result first, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(kernel_overlapped_reset_event, true, "Kernel",
                     "tw2de_nx (exact): a deferred overlapped call (XamContentCreate, XamEnumerate, the XamShow* "
                     "dialogs) resets the overlapped's event as it starts, as the console does: a signal left from an "
@@ -77,6 +84,16 @@ REXCVAR_DEFINE_INT32(kernel_deferred_overlapped_delay_ms, 0, "Kernel",
                      "dialogs) waits before it completes; 0 by default: completed as soon as the dispatch thread runs it "
                      "(still asynchronous), with kernel_overlapped_reset_event on. 100 is Xenia's and the value before "
                      "(a save list's load screen that opens 19 saves waited 1.9 s; each one's own work ~15 ms)");
+
+// pokersmash-nx (2026-11-25): see PrepareModuleLaunch.
+REXCVAR_DEFINE_BOOL(kernel_main_thread_cpu0, false, "Kernel",
+                    "The title's main thread starts on hardware thread 0 (processor mask 1), as on the console: its "
+                    "KeGetCurrentProcessorNumber is 0 (Poker Smash's main thread calls DbgBreakPoint otherwise). The "
+                    "round-robin number it would have taken is skipped, so every later thread keeps the number it had. "
+                    "On the PC (6 or more logical processors) the main thread's host affinity is then processor 0. "
+                    "Off (the base's default): the main thread takes the next number of the round-robin every thread "
+                    "without a mask takes, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::ppc {
 bool g_u64_args_whole = false;  // port 143: rex/ppc/function.h
@@ -596,8 +613,20 @@ object_ref<XThread> KernelState::PrepareModuleLaunch(object_ref<UserModule> modu
 
   // Create a thread to run in.
   // We start suspended so the caller can inspect/attach before resume.
+  // pokersmash-nx (2026-11-25, kernel_main_thread_cpu0): the title's main thread on hardware thread 0, as on the
+  // console. Created without a processor mask it takes the next number of the round-robin (GetFakeCpuNumber), so its
+  // processor depends on how many threads were made before it: Poker Smash's main thread checks
+  // KeGetCurrentProcessorNumber() == 0 and calls DbgBreakPoint otherwise (sub_821F63B0), which stopped the game 14 s in
+  // on Renut (with the emulated GPU's threads made first the number happened to come out 0). The round-robin's number
+  // is still taken (and dropped), so the threads made after this one get the numbers they had before.
+  static const bool main_cpu0 = REXCVAR_GET(kernel_main_thread_cpu0);
+  uint32_t main_flags = X_CREATE_SUSPENDED;
+  if (main_cpu0) {
+    main_flags |= 0x01000000u;  // processor mask 1 (bits 24-31 of the creation flags): hardware thread 0
+    XThread::SkipFakeCpuNumber();
+  }
   auto thread = object_ref<XThread>(new XThread(
-      this, module->stack_size(), 0, module->entry_point(), 0, X_CREATE_SUSPENDED, true, true));
+      this, module->stack_size(), 0, module->entry_point(), 0, main_flags, true, true));
 
   // We know this is the 'main thread'.
   thread->set_name("Main XThread");
@@ -1215,9 +1244,17 @@ void KernelState::CompleteOverlapped(uint32_t overlapped_ptr, X_RESULT result) {
 void KernelState::CompleteOverlappedEx(uint32_t overlapped_ptr, X_RESULT result,
                                        uint32_t extended_error, uint32_t length) {
   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
-  XOverlappedSetResult(ptr, result);
-  XOverlappedSetExtendedError(ptr, extended_error);
-  XOverlappedSetLength(ptr, length);
+  static const bool result_last = REXCVAR_GET(deadpool_overlapped_result_last);
+  if (result_last) {
+    XOverlappedSetExtendedError(ptr, extended_error);
+    XOverlappedSetLength(ptr, length);
+    std::atomic_thread_fence(std::memory_order_release);
+    XOverlappedSetResult(ptr, result);
+  } else {
+    XOverlappedSetResult(ptr, result);
+    XOverlappedSetExtendedError(ptr, extended_error);
+    XOverlappedSetLength(ptr, length);
+  }
   X_HANDLE event_handle = XOverlappedGetEvent(ptr);
   if (event_handle) {
     auto ev = object_table()->LookupObject<XEvent>(event_handle);

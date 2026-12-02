@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <plume_render_interface.h>
@@ -76,6 +77,23 @@ struct HostSurface {
   uint64_t sasrt_used_frame = 0;  // sasrt-nx (2026-11-09, sasrt_retire_idle_targets_frames; port 58): last looked up
   const HostSurface *synced_view = nullptr;
   uint64_t synced_writes = 0;
+  // lp3-nx (2026-11-25, the white cave): 'writes' as left by a colour clear through the 8888 view that spared this
+  // target's 7e3 alias (lp3_renut_clear_spares_7e3_alias); while equal, the image holds only that clear.
+  uint64_t lp3_spared_writes = UINT64_MAX;
+  // lp3-nx (2026-11-27, lp3_renut_fixed16_bias_at_resolve, docs/diag/whiteout-t21.md): a fixed16 target's units. The
+  // colour exponent bias its draws left out of their pipeline keys (and its clears out of their colours) since its last
+  // full clear: what its resolve applies, with the -32..32 clamp (0: none, the image holds the console's values).
+  // lp3_bias_open: a draw or clear set it since the last resolve or full clear (one of another bias then mixes units,
+  // warned). lp3_shader_biased: its last draw kept a non-zero bias in its pixel shader (a blend that reads colour or
+  // alpha), so its next full clear stores the console's value. render/draw.cpp (Lp3NoteFixed16DrawLocked and after).
+  int8_t lp3_deferred_bias = 0;
+  bool lp3_bias_open = false;
+  bool lp3_shader_biased = false;
+  // lp3-nx (2026-11-27, lp3_renut_diag_dof_blur_scale, docs/diag/t24-light-fire.md 3.3): 'writes' after the last draw of
+  // the DOF blur 3A34F86A69F1CAB5 into it (with the key on): while equal, the image is that blur's output and its
+  // resolve scales the colour (render/draw.cpp Lp3NoteDofDrawLocked).
+  uint64_t lp3_dof_writes = UINT64_MAX;
+  uint32_t lp3_half_w = 0, lp3_half_h = 0;  // lp3-nx (2026-11-28, flare-halfres-t33): Lp3FlareHalfSurfaceLocked's image size
 
   // In guest pixels; the host target is 'scale' times that on each axis
   // (ResolutionScale when it was built).
@@ -138,6 +156,10 @@ struct HostSurface {
   bool clear_depth_known = false, clear_stencil_known = false;
   float clear_depth = 0.0f;
   uint32_t clear_stencil = 0;
+  // asura-nx (asura_shadow_dirty_rect): the dirty guest-pixel bounding box written since the last depth=1.0 whole
+  // clear; never tracked with the key off.
+  bool depth_dirty_tracked = false;
+  int32_t depth_dirty_x1 = 0, depth_dirty_y1 = 0, depth_dirty_x2 = 0, depth_dirty_y2 = 0;
   // vivapinata-nx (2026-11-04, the white fog at the cuts, ColorEdramWipedLocked): a clear through another layout wiped this
   // target's EDRAM on the console. Only a resolve can tell: one before anything writes here clears first (render/draw.cpp).
   bool edram_wiped = false;
@@ -188,15 +210,24 @@ void RedirectToUiSurfaceLocked();
 // icons on their item bars) gets a depth target at the display's resolution, filled from the scene's
 // (render/ui_scale.cpp, UiDepthAfterCompositeLocked) the first time in the frame.
 HostSurface *UiDepthSurfaceLocked(HostSurface *scene_depth);
+// lp3-nx (2026-11-28, docs/diag/flare-halfres-t33.md): the lens flares' accumulation target for 'scene': colour only,
+// single-sample, the scene's format, guest size, scale and header words, its image 'host_width' x 'host_height' (smaller
+// than the scene's); no view of EDRAM (no lookup answers it). Kept while it fits, made again otherwise; nullptr if not.
+HostSurface *Lp3FlareHalfSurfaceLocked(HostSurface *scene, uint32_t host_width, uint32_t host_height);
 void RedirectDepthToUiLocked();
 bool UiRedirectedLocked();
 // The frame's final composite was drawn (gameplay: the 3D image is at the internal resolution next frame).
 void NoteCompositeLocked();
+// lp3-nx (2026-11-27, t29): a draw of a scene-end pixel shader (render/ui_scale.h SceneEndPs) was drawn: a frame with one
+// and without the composite stays at the internal resolution too (no upscale: the present stretches the front buffer).
+void NoteSceneEndLocked(uint64_t ps_hash);
 // The console's mode on the Switch (Reverse-NX obeyed); false elsewhere.
 bool ConsoleDocked();
 // banjo-nx (2026-10-21): the internal heights of handheld and docked mode as the shaders read them (SharedConstants
 // pad_1352[1], v[84].w: handheld | docked << 16; render_scale.h codes 4 and 6).
 uint32_t InternalHeightsWord();
+// lp3-nx (2026-11-29, t48): the 3D height now and the dynamic resolution's state (a line of the 10 s report).
+std::string RenderHeightReport();
 // rr6-nx (2026-11-02, rr6_depth_covers_colour): the depth target at least 'width' x 'height' (surfaces.cpp).
 HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_t width, uint32_t height);
 // sasrt-nx (2026-10-20, the EDRAM depth restore): the order of surface writes (HostSurface::write_seq), and the single-sample
@@ -257,6 +288,10 @@ void SweepUnusedTargetsLocked();
 // pitch, samples and scale), in another host format: on the console one
 // memory, so what a clear writes through one is what the others then hold.
 void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &out);
+
+// asura-nx: overlapping 32bpp/7e3 colour targets at the same EDRAM base, pitch, sample count and scale as depth target
+// 'depth' (asura_renut_clear_aliases_32bpp).
+void DepthColorAliasesLocked(const HostSurface *depth, std::vector<HostSurface *> &out);
 
 // vivapinata-nx (2026-11-04, the white fog at the cuts): the other color targets at the same EDRAM base in another layout (samples,
 // pitch) whose every tile a clear of 'rect' (guest pixels) of 'surface' covers. On the console that memory then holds the clear.

@@ -208,11 +208,28 @@ endif()
 # port sets its own here.
 set(RENUT_GAME_NAME "Lost Planet 3")
 
+# pokersmash-nx (2026-11-25): the number of bulk-copy shards, set here only. tools/localize_native.py reads this line
+# (one app/generated/hot/banjo_hot_bulk_<k>.inc per shard) and each shard k is compiled by src/cpu/banjo_hot_shard_<k>.cpp
+# (two lines: shard 0's, with its number). 12 here; Poker Smash's 7,110 copies took 60 (12 shards of 22 MB of C++ each,
+# one compile holding about 8 GB; 4.4 MB each at 60). A port that raises it adds the new shard files.
+set(BANJO_HOT_SHARD_COUNT 12)
+math(EXPR _banjo_hot_last_shard "${BANJO_HOT_SHARD_COUNT} - 1")
+set(BANJO_HOT_SHARD_FILES)
+foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cpu/banjo_hot_shard_${_shard}.cpp")
+        message(FATAL_ERROR "BANJO_HOT_SHARD_COUNT is ${BANJO_HOT_SHARD_COUNT}, but src/cpu/banjo_hot_shard_${_shard}.cpp "
+                            "is missing: add it (src/cpu/banjo_hot_shard_0.cpp with its number)")
+    endif()
+    list(APPEND BANJO_HOT_SHARD_FILES src/cpu/banjo_hot_shard_${_shard}.cpp)
+endforeach()
+
 set(RENUT_SOURCES
     src/main.cpp
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/katamari_keys.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
+    src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
+    src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
@@ -246,18 +263,7 @@ set(RENUT_SOURCES
     # (src/cpu/hot/localized.txt, localized_bulk.txt and hand.txt: empty until this game has one; Beautiful Katamari's
     # lists were taken out, docs/lp3-notes.md).
     src/cpu/banjo_hot_guest.cpp
-    src/cpu/banjo_hot_shard_0.cpp
-    src/cpu/banjo_hot_shard_1.cpp
-    src/cpu/banjo_hot_shard_2.cpp
-    src/cpu/banjo_hot_shard_3.cpp
-    src/cpu/banjo_hot_shard_4.cpp
-    src/cpu/banjo_hot_shard_5.cpp
-    src/cpu/banjo_hot_shard_6.cpp
-    src/cpu/banjo_hot_shard_7.cpp
-    src/cpu/banjo_hot_shard_8.cpp
-    src/cpu/banjo_hot_shard_9.cpp
-    src/cpu/banjo_hot_shard_10.cpp
-    src/cpu/banjo_hot_shard_11.cpp
+    ${BANJO_HOT_SHARD_FILES}  # BANJO_HOT_SHARD_COUNT, above
     src/profiler/banjo_pc_profiler.cpp
     # PNG captures of the presented game image (nfsmw_captura_cada_s), from nfsmw-nx: for testing.
     src/native/nfsmw_nativo_captura.cpp
@@ -310,6 +316,11 @@ set_source_files_properties(src/build_stamp.cpp PROPERTIES SKIP_PRECOMPILE_HEADE
 # (the game runs but the screen stays black).
 rexglue_setup_target(renut GPU_PLUGINS xenos)
 
+# ssasr-nx (2026-11-27): the generated code's pch includes src/title_midasm_hooks.h when a port has one
+# (sdk/resources/templates/codegen/pch_h.inja: its title's mid-asm hook functions).
+if(TARGET renut_recomp)
+    target_include_directories(renut_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()
 # banjo-nx (2026-10-17): Ryujinx starts NROs without argv[0]; the SDK then takes the NRO's usual place on the SD
 # (sdk/src/core/filesystem_posix.cpp). A console's hbloader always passes the path, so nothing changes there.
 if(REXGLUE_PLATFORM_SWITCH AND TARGET rexcore)
@@ -326,12 +337,36 @@ else()
     target_sources(renut PRIVATE src/renut_engine/renut_off_stubs.cpp)
 endif()
 
+# dmc_devil-nx (DMC-12; its docs/dmc_devil-notes.md: "app/CMakeLists.txt omitted renut_NTJobCode from -ffp-contract=off
+# -fno-strict-aliasing -fno-math-errno, triggering strict-aliasing UB (700+ GCC 16 warnings) and FMA contraction in
+# sub_880103E0 (MorphTargetBlending) and sub_88011240 (CPUSkinningJob)"): a game's other modules (a library per
+# [[modules]] entry of the manifest, generated/dll_targets.cmake; the codegen's template lists them in the global
+# property REXGLUE_DLL_MODULE_TARGETS, and a port may name more in RENUT_MODULE_TARGETS) are game code too, and get the
+# rules renut_recomp gets below: -ffp-contract=off -fno-strict-aliasing, -fno-math-errno (BANJO_GENERATED_MATH_FLAGS),
+# -fomit-frame-pointer (BANJO_SWITCH_OMIT_FRAME_POINTER) and the round definitions. Not -fno-trapping-math: the
+# exceptions to it (tools/fp_env_files.py) list only the main tree's FPSCR writers, so a module keeps -ftrapping-math.
+# OFF: only renut and renut_recomp, as before. A game without other modules (Katamari): nothing changes either way.
+option(DMC_MODULE_TARGET_FLAGS "A game's other modules' targets get the generated-code flags too (dmc_devil-nx)" ON)
+set(RENUT_MODULE_TARGETS "" CACHE STRING "Targets of a game's other modules beyond the codegen's list (; separated)")
+set(_renut_module_targets)
+if(DMC_MODULE_TARGET_FLAGS)
+    get_property(_renut_module_targets GLOBAL PROPERTY REXGLUE_DLL_MODULE_TARGETS)
+    list(APPEND _renut_module_targets ${RENUT_MODULE_TARGETS})
+    if(_renut_module_targets)
+        list(REMOVE_DUPLICATES _renut_module_targets)
+        list(REMOVE_ITEM _renut_module_targets renut renut_recomp)
+    endif()
+    if(_renut_module_targets)
+        message(STATUS "renut: the game's other modules get the generated-code flags: ${_renut_module_targets}")
+    endif()
+endif()
+
 # The SDK compiles its own targets with these (sdk/CMakeLists.txt) but they did not reach the app's: without them GCC
 # (Switch) fuses separate guest multiplies and adds into FMAs across statements (-ffp-contract=fast is its default),
 # so the recompiled game's floating point drifted from the Xbox 360 and from the PC build (x86-64-v2 has no FMA), and
 # type-punned guest register/memory accesses relied on strict aliasing. The native game-function replacements are
 # checked against the recompiled code built this way.
-foreach(_banjo_target renut renut_recomp)
+foreach(_banjo_target renut renut_recomp ${_renut_module_targets})
     if(TARGET ${_banjo_target})
         target_compile_options(${_banjo_target} PRIVATE -ffp-contract=off -fno-strict-aliasing)
     endif()
@@ -351,6 +386,11 @@ option(BANJO_GENERATED_MATH_FLAGS "-fno-math-errno on the generated game code" O
 option(BANJO_GENERATED_NO_TRAPPING_MATH "-fno-trapping-math on the generated game code (not exact, see the comment)" OFF)
 if(BANJO_GENERATED_MATH_FLAGS AND TARGET renut_recomp AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(renut_recomp PRIVATE -fno-math-errno)
+    foreach(_renut_module ${_renut_module_targets})  # dmc_devil-nx (DMC_MODULE_TARGET_FLAGS)
+        if(TARGET ${_renut_module})
+            target_compile_options(${_renut_module} PRIVATE -fno-math-errno)
+        endif()
+    endforeach()
     # banjo-nx (2026-11-19, the rebase; blur-nx's BLUR_NO_TRAPPING_MATH form, 2026-11-16, CG-26): only with
     # BLUR_FPCR_ONE_MODE (no flush-mode switches left in game code), and the files that write the guest FPSCR keep
     # -ftrapping-math (tools/fp_env_files.py's list, below the round definitions).
@@ -369,19 +409,18 @@ endif()
 # the any-mode helper counts stay complete.
 # 2026-10-22: the bulk shards are the same kind of code (BANJO_HOT_SOURCES: every file that compiles copies).
 set(BANJO_HOT_SOURCES src/cpu/banjo_hot_guest.cpp
-    src/cpu/banjo_hot_shard_0.cpp
-    src/cpu/banjo_hot_shard_1.cpp
-    src/cpu/banjo_hot_shard_2.cpp
-    src/cpu/banjo_hot_shard_3.cpp
-    src/cpu/banjo_hot_shard_4.cpp
-    src/cpu/banjo_hot_shard_5.cpp
-    src/cpu/banjo_hot_shard_6.cpp
-    src/cpu/banjo_hot_shard_7.cpp
-    src/cpu/banjo_hot_shard_8.cpp
-    src/cpu/banjo_hot_shard_9.cpp
-    src/cpu/banjo_hot_shard_10.cpp
-    src/cpu/banjo_hot_shard_11.cpp
+    ${BANJO_HOT_SHARD_FILES}
 )
+# S4ep2-XBLA-nx (github.com/FurryLilManChild/S4ep2-XBLA-nx, GPL-3.0, 0.5.0; its ce9ec65d "Make the hot-copy sources wait
+# for the code generator on a fresh build"): these include generated/renut_pch.h and generated/hot, so on a fresh tree
+# they wait for the code generator and the post-codegen steps appended to its command (its first PC build compiled them
+# before it had run: "'renut_pch.h' file not found"). A build-order dependency only: the objects are the same. OFF: as
+# before. The Switch cross build has no generator target.
+option(S4EP2_HOT_SOURCES_WAIT_CODEGEN "The hot-copy sources wait for the code generator's stamp (a fresh tree's build order)" ON)
+if(S4EP2_HOT_SOURCES_WAIT_CODEGEN AND TARGET renut_codegen)
+    set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY OBJECT_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp")
+endif()
 if(BANJO_GENERATED_MATH_FLAGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -fno-math-errno)
     # banjo-nx (2026-11-19; blur-nx's form): the copies as the game code (the guard compares them with it).
@@ -412,9 +451,9 @@ option(SASRT_HOT_MERGED_STORES "Localized copies: merged unaligned vector stores
 # renut-ultimate (2026-11-11, port 84, the user's call): OFF by default. vivapinata-nx's guard found 8 differences from it
 # (the link register's save elided in one of a copy's forms and not the other: forms in different translation units,
 # only one with the define). ON in a game that has checked its copies with it (a guard run, 0 differences).
-option(SASRT_HOT_LR_ELIDE "The bulk copies (shards 0-11): the link register's dead moves left out (REX_LR_MOVES_ELIDE)" OFF)
+option(SASRT_HOT_LR_ELIDE "The bulk copies (every shard): the link register's dead moves left out (REX_LR_MOVES_ELIDE)" OFF)
 option(SASRT_HOT_PREFETCH "Localized copies: a prefetch after a loop's next-pointer load (REX_PREFETCH_GUEST)" ON)
-option(SASRT_HOT_CARD_RUNS "The bulk copies (shards 0-11): store cards marked per run of stores to a page" ON)
+option(SASRT_HOT_CARD_RUNS "The bulk copies (every shard): store cards marked per run of stores to a page" ON)
 if(NOT SASRT_HOT_MERGED_STORES)
     target_compile_definitions(renut PRIVATE SASRT_HOT_MERGED_STORES_OFF)
 endif()
@@ -422,12 +461,12 @@ if(NOT SASRT_HOT_PREFETCH)
     target_compile_definitions(renut PRIVATE SASRT_HOT_PREFETCH_OFF)
 endif()
 if(SASRT_HOT_LR_ELIDE)
-    foreach(_shard RANGE 0 11)
+    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
         set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS REX_LR_MOVES_ELIDE)
     endforeach()
 endif()
 if(SASRT_HOT_CARD_RUNS)
-    foreach(_shard RANGE 0 11)
+    foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
         set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
     endforeach()
 endif()
@@ -475,6 +514,69 @@ if(REXGLUE_PLATFORM_SWITCH AND NOT SASRT_HOT_GUARD_FORMS)
 else()
     set(_sasrt_hot_in_place_default OFF)
 endif()
+# ssasr-nx (2026-11-26, the non-exact batch and batch 4; renut-ultimate: every one OFF): its non-exact switches
+# and census builds (docs/off-by-default.md section 13; each needs its census on the port's own race first).
+option(SSASR_RELAXED_FLOATS "Float results may differ in their last bits (the picture can change; OFF by default)" OFF)
+option(SSASR_NON_EXACT "Non-exact changes that leave float results alone in practice (OFF by default)" OFF)
+if(SSASR_RELAXED_FLOATS)
+    add_compile_definitions(REX_SSASR_SINGLE_LOOSE REX_VMX_ESTIMATE_ONE_STEP)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        if(TARGET renut_recomp)
+            target_compile_options(renut_recomp PRIVATE -ffp-contract=fast -freciprocal-math)
+        endif()
+        set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+                     -ffp-contract=fast -freciprocal-math)
+    endif()
+    message(STATUS "ssasr: SSASR_RELAXED_FLOATS ON (float results may differ in their last bits)")
+endif()
+# ssasr-nx (2026-11-26, batch 4; the user: "implement all those censuses"): two census switches for verify builds, OFF.
+#   - SSASR_STALE_CENSUS: the frame elisions' stores write a poison word and every guest load counts the reads of it
+#     (tools/ssasr_stale_census.py; "[census] ssasr stale frame words"). A PC census build (REX_DIET_CENSUS_ON).
+#   - SSASR_GUARD_RELAXED_FLAGS: SSASR_RELAXED_FLOATS's compiler flags on the copies only, so the guard (the copies
+#     against the exact generated originals) shows every difference the flags make. A guard build (PC, or the Switch's
+#     guard build for the fused multiply-adds: x86-64-v2 has none).
+option(SSASR_STALE_CENSUS "Census build: the frame elisions write a poison word, loads count reads of it" OFF)
+option(SSASR_GUARD_RELAXED_FLAGS "Guard build: the relaxed float flags on the copies only" OFF)
+# batch 4 row 11: the copies' redundancy census (cpu/banjo_hot_common.h MemoSite; "[census] ssasr memo"). PC only.
+option(SSASR_MEMO_CENSUS "Census build: count the copies' calls whose arguments repeat" OFF)
+if(SSASR_MEMO_CENSUS)
+    set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS REX_SSASR_MEMO_CENSUS)
+    message(STATUS "ssasr: SSASR_MEMO_CENSUS ON (a census build)")
+endif()
+if(SSASR_STALE_CENSUS)
+    if(TARGET renut_recomp)
+        target_compile_definitions(renut_recomp PRIVATE REX_SSASR_STALE_CENSUS)
+    endif()
+    set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS REX_SSASR_STALE_CENSUS)
+    message(STATUS "ssasr: SSASR_STALE_CENSUS ON (a census build)")
+endif()
+if(SSASR_GUARD_RELAXED_FLAGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+                 -ffp-contract=fast -freciprocal-math)
+    message(STATUS "ssasr: SSASR_GUARD_RELAXED_FLAGS ON (the relaxed flags on the copies only)")
+endif()
+if(SSASR_NON_EXACT)
+    # REX_SSASR_NAN_SIGN_FREE: a NaN may take either sign (the inverse array's native stores without its NaN test, and
+    # the generated original no longer runs for those arrays).
+    # REX_SSASR_FWD_LOOSE: in the copies, a stack word's load back takes the stored value across stores that do not go
+    # through r1 (tools/ssasr_copy_rewrites.py; the guard compares).
+    # (REX_SSASR_PURE_FLUSH, a denormal single through a float copy pair read as zero, is NOT in the set: the PC census
+    # of 2026-11-26 counted 5,651 in the first minutes, and those pairs move any 4 bytes, integers included: a small
+    # integer is a denormal single, which the flush would turn into 0.)
+    # REX_SSASR_LOOSE_BARRIERS (batch 4, row 24): no loop barrier in loops that write guest memory
+    # (tools/ssasr_loose_barriers.py; tools/find_self_loops.py checks the ELF for polls turned into spins).
+    add_compile_definitions(REX_SSASR_NAN_SIGN_FREE REX_SSASR_FWD_LOOSE REX_SSASR_LOOSE_BARRIERS)
+    message(STATUS "ssasr: SSASR_NON_EXACT ON")
+endif()
+# ssasr-nx (2026-11-26, batch 4 #41; the user: "Do all 50 in current batch please"): no in-run A/B in this build
+# (renut_engine/gpu/ssasr_no_ab.h): the A/B word a constant 0, so every test of it folds away. Exact (the same as a run
+# with banjo_renut_ab off); banjo_renut_ab does nothing in such a build. OFF by default (the A/B stays a tool).
+option(SSASR_NO_AB "No in-run A/B: its tests compiled out (a performance build)" OFF)
+if(SSASR_NO_AB)
+    add_compile_definitions(SSASR_NO_AB)
+    message(STATUS "ssasr: SSASR_NO_AB ON (no in-run A/B)")
+endif()
+
 option(SASRT_HOT_IN_PLACE "Localized copies in place of the generated functions (no hooks, no guard, no per-copy keys); default ON on the Switch without guard forms" ${_sasrt_hot_in_place_default})
 if(SASRT_HOT_IN_PLACE)
     set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS BANJO_HOT_IN_PLACE=1)
@@ -684,11 +786,16 @@ if(REXGLUE_PLATFORM_SWITCH)
     endif()
     if(BANJO_SWITCH_OMIT_FRAME_POINTER AND TARGET renut_recomp)
         target_compile_options(renut_recomp PRIVATE -fomit-frame-pointer)
+        foreach(_renut_module ${_renut_module_targets})  # dmc_devil-nx (DMC_MODULE_TARGET_FLAGS)
+            if(TARGET ${_renut_module})
+                target_compile_options(${_renut_module} PRIVATE -fomit-frame-pointer)
+            endif()
+        endforeach()
         # The localized copies are game code too (sa2-nx: the same rule for that file).
         set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -fomit-frame-pointer)
     endif()
 endif()
-foreach(_banjo_target renut_recomp renut)
+foreach(_banjo_target renut_recomp renut ${_renut_module_targets})
     if(TARGET ${_banjo_target} AND _banjo_round_definitions)
         target_compile_definitions(${_banjo_target} PRIVATE ${_banjo_round_definitions})
     endif()
@@ -947,6 +1054,12 @@ foreach(_dep imgui xxhash renderdoc)
     endif()
 endforeach()
 
+# renut-ultimate (2026-11-23; vivapinata-nx's / banjo-nx's / culdcept-nx's block, credit them): src/cpu/katamari_wmv_ffmpeg.cpp
+# calls FFmpeg's WMV3 decoder itself (sdk/thirdparty/FFmpeg/config.h switches it on: config_masseffect_wmv3.h).
+if(TARGET libavcodec)
+    target_link_libraries(renut PRIVATE libavcodec libavutil)
+endif()
+
 # Base port 259 (rr6-nx / sasrt-nx, 2026-11-21; culdcept-nx's nxvideo): the H.265 movies' decoder on the Switch's NVDEC,
 # tools/switch/nxvideo: devkitPro's switch-ffmpeg 7.1 (built with averne's nvtegra backend) linked with the shim into one
 # object whose only global symbols are nxv_*, so FFmpeg 7.1's names never meet the SDK's FFmpeg (the XMA audio). Made
@@ -1005,17 +1118,19 @@ if(REXGLUE_PLATFORM_SWITCH)
                      "${CMAKE_CURRENT_SOURCE_DIR}/katamari_switch_defaults.toml"
                      "${CMAKE_CURRENT_SOURCE_DIR}/katamari_switch.toml")
     endif()
-    set(RENUT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch/icon/katamari_icon.jpg")
+    set(RENUT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch/icon/lp3_icon.jpg")  # lp3-nx 2026-12-01: the forwarder's icon (trabalho/arte/icon256.jpg)
     set(RENUT_ICON_ARG)
     if(EXISTS "${RENUT_ICON}")
         set(RENUT_ICON_ARG ICON "${RENUT_ICON}")
     endif()
     # katamari-nx (2026-11-02, the user's request): author ChanseyIsTheBest, the user's icon (the cover art).
     # 2026-11-05: version 1.0.1, the game's memory and the NRO's code on 2 MB blocks, and the boot's cvars.
+    # 2026-11-24 (the user: "make nro 1.0.2"): version 1.0.2, the H.265 / Opus / LZ4-ZXC media, the installer's VFS
+    # index, the DLC read in place and the collection screen's tile fix.
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
-        AUTHOR "ChanseyIsTheBest"
-        VERSION "1.0.1"
+        AUTHOR "Author: Houndbr - Base by ChanseyIsTheBest - renut_nx_ultimate_base"  # lp3-nx 2026-12-01 (the user): port author, then the base and its author
+        VERSION "0.1"  # lp3-nx 2026-12-02 (the user): the release v0.1 (was the base's 1.0.2)
         ${RENUT_ICON_ARG})
 endif()
 

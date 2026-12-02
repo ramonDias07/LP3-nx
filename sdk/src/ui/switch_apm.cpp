@@ -55,6 +55,8 @@
 
 #if REX_PLATFORM_SWITCH
 
+#include "rex/ui/switch_saltynx.h"  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): RexSwitchDockedEffective
+
 #include <switch.h>
 
 #include <atomic>
@@ -64,6 +66,11 @@ namespace {
 
 std::atomic<int> g_request{0};
 std::atomic<bool> g_done{false};
+// lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): what is needed to give the console its own profile back
+// (RexSwitchApmRestore), as XMOW's sdk-g2 switch_apm.cpp (g_aplicada / g_config_original_guardada / g_hay_config_original).
+std::atomic<bool> g_applied{false};
+std::atomic<uint32_t> g_saved_original_config{0};
+std::atomic<bool> g_has_saved_original{false};
 /*
  * The escape hatch. By default no configuration that raises the RAM clock is accepted, even if that
  * means staying with the low GPU clock. If the firmware turned out not to have the "high GPU +
@@ -258,7 +265,42 @@ extern "C" void RexSwitchApmApply(void) {
    * moving the memory is accepted. The check is the 1.5 s poll, not a single read: a read at 250 ms
    * once said the memory was still at 1331.2, and one second later it was at 1600.
    */
-  for (const Candidate& c : kCandidate) {
+  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): remember what to give back on restore; a leftover boost from a previous
+  // apply is never saved (XMOW's guardar_original).
+  auto save_original = [&]() {
+    uint32_t to_save = config_original;
+    if (has_original) {
+      for (const Candidate& k : kCandidate) {
+        if (k.config == config_original) {
+          to_save = 0x00020003u;
+          std::fprintf(stderr,
+                       "[apm] the starting config 0x%08X was an earlier boost: 0x00020003 (GPU 307.2 + EMC 1331.2) is "
+                       "kept as the original\n",
+                       config_original);
+          break;
+        }
+      }
+    }
+    g_saved_original_config.store(to_save);
+    g_has_saved_original.store(has_original);
+  };
+
+  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): with RAM 1600 allowed (lp3_factory_ram1600), the official 0x92220007
+  // (GPU 460.8 + EMC 1600) is tried first.
+  Candidate order[sizeof(kCandidate) / sizeof(kCandidate[0])];
+  size_t n_order = 0;
+  const bool ram1600 = g_allow_ram_1600.load(std::memory_order_relaxed);
+  if (ram1600) {
+    for (const Candidate& k : kCandidate) {
+      if (k.config == 0x92220007u) order[n_order++] = k;
+    }
+  }
+  for (const Candidate& k : kCandidate) {
+    if (!(ram1600 && k.config == 0x92220007u)) order[n_order++] = k;
+  }
+
+  for (size_t idx = 0; idx < n_order; ++idx) {
+    const Candidate& c = order[idx];
     if (c.mhz != mhz) {
       continue;
     }
@@ -273,11 +315,13 @@ extern "C" void RexSwitchApmApply(void) {
     if (gpu_rose && still_memory) {
       if (!still_of_truth) {
         std::fprintf(stderr,
-                     "[apm] 0x%08X raises the memory to %.1f MHz, but masseffect_switch_ram_1600 is "
-                     "true: it is accepted and the memory is NOT watched\n",
+                     "[apm] 0x%08X raises the memory to %.1f MHz, but RAM 1600 is allowed (lp3_factory_ram1600): "
+                     "it is accepted and the memory is NOT watched\n",
                      c.config, double(emc1) / 1e6);
         std::fprintf(stderr, "[apm] SET 0x%08X: GPU %.1f MHz (was %.1f), memory %.1f MHz\n",
                      c.config, double(gpu1) / 1e6, double(gpu0) / 1e6, double(emc1) / 1e6);
+        save_original();  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d)
+        g_applied.store(true);
         return;  // watchdog not armed: lowering it would fight what the cvar asks for
       }
       /*
@@ -285,6 +329,8 @@ extern "C" void RexSwitchApmApply(void) {
        * on a mode change or when waking from sleep.
        */
       g_emc_original.store(emc0, std::memory_order_relaxed);
+      save_original();  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d)
+      g_applied.store(true);
       std::fprintf(stderr,
                    "[apm] SET configuration 0x%08X (table: GPU %d, EMC %d): GPU %.1f MHz (was "
                    "%.1f) and the memory stays at %.1f MHz, checked for %.1f s in a row; "
@@ -312,8 +358,10 @@ extern "C" void RexSwitchApmApply(void) {
     std::fprintf(stderr,
                  "[apm] this firmware has NO %d MHz configuration that leaves the memory "
                  "at %.1f MHz; going back to the original 0x%08X (GPU %.1f MHz, memory %.1f MHz).\n"
-                 "[apm] IF YOU PREFER THE HIGH GPU CLOCK EVEN IF THE RAM GOES UP TO 1600: set "
-                 "masseffect_switch_ram_1600 = true in masseffect.toml\n",
+                 // blur-nx 1.0.2 (2026-11-26, GitHub issue #9's log): the hint named Mass Effect's own key and toml in
+                 // every port's crash report; the trade is a port's to offer (RexSwitchApmAllowRam1600).
+                 "[apm] the high GPU clock with the RAM at 1600 MHz is a port's choice to allow "
+                 "(RexSwitchApmAllowRam1600; masseffect-nx: masseffect_switch_ram_1600)\n",
                  mhz, double(emc0) / 1e6, config_original, double(gpu2) / 1e6, double(emc2) / 1e6);
   } else {
     std::fprintf(stderr, "[apm] no %d MHz configuration worked and the original could NOT be restored: "
@@ -356,7 +404,108 @@ extern "C" void RexSwitchApmWatch(void) {
   }
 }
 
+// lp3-nx (2026-11-29, t50, like XMOW 0.1.35d: sdk-g2 switch_apm.cpp RexSwitchApmRestaurar): the official GPU boost off.
+// The profile the console had before RexSwitchApmApply comes back, and the next call may ask again. Sleeps 0.5 s and
+// reads clkrst: call it from a worker thread. Returns 1 = restored ok or nothing to do, 0 = rejected / could not restore.
+extern "C" int RexSwitchApmRestore(void) {
+  int result = 1;
+  if (g_applied.exchange(false)) {
+    ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
+    if (R_FAILED(apmGetPerformanceMode(&mode))) {
+      std::fprintf(stderr, "[apm] restore: could not read the performance mode\n");
+      result = 0;
+    } else if (mode != ApmPerformanceMode_Normal) {
+      std::fprintf(stderr, "[apm] restore: the console is docked (mode %d), nothing to do\n", int(mode));
+    } else {
+      uint32_t config = 0x00020003u;  // stock handheld: GPU 307.2 + EMC 1331.2
+      if (g_has_saved_original.load()) {
+        config = g_saved_original_config.load();
+      } else {
+        std::fprintf(stderr, "[apm] restore: no original config was saved, 0x00020003 is used\n");
+      }
+      const bool ok = R_SUCCEEDED(apmSetPerformanceConfiguration(mode, config));
+      std::fprintf(stderr, "[apm] original profile 0x%08X restored (%s)\n", config, ok ? "ok" : "REJECTED");
+      if (!ok) result = 0;
+      // Let the clocks settle, then log what the hardware really runs at.
+      svcSleepThread(500000000ULL);
+      u32 gpu = 0, emc = 0;
+      if (ReadClocks(gpu, emc)) {
+        std::fprintf(stderr, "[apm] after the restore: GPU %.1f MHz, memory %.1f MHz\n", double(gpu) / 1e6,
+                     double(emc) / 1e6);
+      }
+    }
+  } else {
+    std::fprintf(stderr, "[apm] restore: nothing was applied, nothing to do\n");
+  }
+  g_has_saved_original.store(false);
+  g_emc_original.store(0, std::memory_order_relaxed);  // the watchdog has nothing left to guard
+  g_done.store(false);
+  return result;
+}
+
+// lp3-nx (2026-11-29, t50, like XMOW 0.1.35d: RexSwitchApmAtivo): 1 while the official GPU boost profile is applied.
+extern "C" int RexSwitchApmActive(void) { return g_applied.load() ? 1 : 0; }
+
+// lp3-nx (2026-11-29, t50, like XMOW 0.1.35d: switch_saltynx EnBaseEfectiva): 1 = docked, as the SDK decides it.
+extern "C" int RexSwitchDockedEffective(void) {
+  return rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console) ? 1 : 0;
+}
+
+// lp3-nx (2026-11-29, t49; t50, like XMOW 0.1.35d LeerRelojes): the clocks in Hz (0 = not read), one clkrst session at a
+// time, opened, read and closed at once, with clkrstInitialize / clkrstExit around the call (a session kept open caused
+// XMOW's pcv 2011-0102 OutOfSessionMemory). t50: emc_hz may be null: then only the CPU and the GPU are read (2 sessions,
+// XMOW's read). Returns how many were read.
+extern "C" int RexSwitchClkRead(uint32_t* cpu_hz, uint32_t* gpu_hz, uint32_t* emc_hz) {
+  *cpu_hz = 0;
+  *gpu_hz = 0;
+  if (emc_hz) *emc_hz = 0;
+  if (R_FAILED(clkrstInitialize())) {
+    return 0;
+  }
+  static const PcvModuleId modules[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
+  uint32_t* outs[3] = {cpu_hz, gpu_hz, emc_hz};
+  int n = 0;
+  for (unsigned i = 0; i < (emc_hz ? 3u : 2u); ++i) {
+    ClkrstSession ses{};
+    if (R_SUCCEEDED(clkrstOpenSession(&ses, modules[i], 3))) {
+      u32 hz = 0;
+      if (R_SUCCEEDED(clkrstGetClockRate(&ses, &hz))) {
+        *outs[i] = hz;
+        ++n;
+      }
+      clkrstCloseSession(&ses);
+    }
+  }
+  clkrstExit();
+  return n;
+}
+
+// which: 0 CPU, 1 GPU, 2 EMC. Initialize, open, set, close, exit. Returns 1 when clkrst accepted the rate.
+extern "C" int RexSwitchClkSet(int which, uint32_t hz) {
+  static const PcvModuleId modules[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
+  if (which < 0 || which > 2 || R_FAILED(clkrstInitialize())) {
+    return 0;
+  }
+  int ok = 0;
+  ClkrstSession ses{};
+  if (R_SUCCEEDED(clkrstOpenSession(&ses, modules[which], 3))) {
+    ok = R_SUCCEEDED(clkrstSetClockRate(&ses, hz)) ? 1 : 0;
+    clkrstCloseSession(&ses);
+  }
+  clkrstExit();
+  return ok;
+}
+
 #else   // !REX_PLATFORM_SWITCH
+extern "C" int RexSwitchApmRestore(void) { return 1; }
+extern "C" int RexSwitchApmActive(void) { return 0; }
+extern "C" int RexSwitchDockedEffective(void) { return 0; }
+extern "C" int RexSwitchClkRead(uint32_t* c, uint32_t* g, uint32_t* e) {
+  *c = *g = 0;
+  if (e) *e = 0;
+  return 0;
+}
+extern "C" int RexSwitchClkSet(int, uint32_t) { return 0; }
 extern "C" void RexSwitchApmRequestGpuMhz(int) {}
 extern "C" void RexSwitchApmAllowRam1600(int) {}
 extern "C" void RexSwitchApmApply(void) {}

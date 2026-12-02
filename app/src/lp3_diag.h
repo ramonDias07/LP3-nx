@@ -27,11 +27,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,6 +47,10 @@ extern "C" const char* RexSwitchLogDir(void);  // sdk/src/ui/switch_perf.cpp: <N
 extern "C" size_t RexGuestCallChains(char* out, size_t cap);  // sdk/src/system/xthread.cpp
 extern "C" const char* RexAppBuildStamp(void);                 // src/build_stamp.cpp
 
+// lp3-nx (2026-11-25): the stall watchdog's host thread dump at each capture.
+REXCVAR_DEFINE_BOOL(lp3_diag_stall_dump, false, "LP3/Diagnostics",
+                    "The L3 + R3 capture also asks the stall watchdog for a dump of every host thread (needs "
+                    "banjo_stall_watch_seconds above 0); each dump stops every thread for about 300 ms");
 REXCVAR_DEFINE_INT32(lp3_diag_after_s, 0, "LP3/Diagnostics",
                      "Write a diagnostic capture (the L3 + R3 one, lp3_diag/) this many seconds after the start, with no pad "
                      "needed (0 = off; the PC bench uses it). On the Switch the capture is also L3 + R3.")
@@ -52,6 +58,10 @@ REXCVAR_DEFINE_INT32(lp3_diag_after_s, 0, "LP3/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(int32_t, banjo_stall_watch_seconds);  // profiler/profiler.cpp
 REXCVAR_DECLARE(bool, log_file_writer);                // sdk/src/core/logging.cpp
+
+namespace renut::gpu {
+void Lp3RequestDrawLogBurst();  // render/draw.cpp (lp3_renut_diag_drawlog_on_capture)
+}
 
 namespace lp3::diag {
 
@@ -84,8 +94,12 @@ struct Context {
   // The picture on screen (RGBX rows), for lp3_diag/quadros/; null or false: none.
   bool (*grab_frame)(uint32_t& width, uint32_t& height, size_t& stride, std::vector<uint8_t>& rgbx) = nullptr;
   std::mutex capture_mutex;
-  std::thread worker;  // heartbeat and lp3_diag_after_s
+  std::thread worker;  // heartbeat, lp3_diag_after_s and the L3 + R3 captures
   std::atomic<bool> stop{false};
+  // lp3-nx (2026-11-25, test 13): the L3 + R3 capture is only asked for from the UI thread and written by 'worker'. Written
+  // there, each capture held the UI thread 5-18 s (log, estado.txt, a 2.7 MB BMP to the SD), the queued presses kept it
+  // busy for minutes, and the port's menu (drawn from that thread) opened unseen and kept the pads: the lost input.
+  std::atomic<bool> capture_pending{false};
 };
 inline Context& C() {
   static Context context;
@@ -147,6 +161,15 @@ inline void LogSession(const std::filesystem::path& config, const std::filesyste
 inline void Capture(const char* reason) {
   Context& c = C();
   std::lock_guard<std::mutex> one_at_a_time(c.capture_mutex);
+  // lp3-nx (2026-11-26, test 20's stalls, docs/diag/stalls-t20.md 2.2 and 4.1 item 3): each file is made in memory and
+  // written with one call. Line by line (log_recente.txt, 2000 lines) and row by row (the BMP's 720 rows), one capture
+  // kept an FS session busy for 15-20 s, and the game's reads and the DKSH cache waited behind it (stalls 1-3). The
+  // time of each step goes on the "done" line.
+  using CaptureClock = std::chrono::steady_clock;
+  const auto ms_since = [](CaptureClock::time_point t) {
+    return std::chrono::duration<double, std::milli>(CaptureClock::now() - t).count();
+  };
+  const auto capture_start = CaptureClock::now();
   rex::lp3diag::FlushIo();  // the pending [LP3 io] lines first, so the log and the capture agree
 
   std::error_code ec;
@@ -161,20 +184,32 @@ inline void Capture(const char* reason) {
   }
   REXLOG_INFO("[LP3 captura] request ({}): capture {} -> {}", reason, n, dir.string());
 
+  auto step = CaptureClock::now();
   size_t lines = 0;
   if (c.ring) {
-    std::ofstream out(dir / "log_recente.txt", std::ios::binary);
-    for (const std::string& line : c.ring->Tail()) {
-      out << line;
+    const std::vector<std::string> tail = c.ring->Tail();
+    size_t bytes = 0;
+    for (const std::string& line : tail) bytes += line.size();
+    std::string text;
+    text.reserve(bytes);
+    for (const std::string& line : tail) {
+      text += line;
       ++lines;
     }
+    std::ofstream out(dir / "log_recente.txt", std::ios::binary);
+    out.write(text.data(), std::streamsize(text.size()));
   }
+  const double log_ms = ms_since(step);
+  step = CaptureClock::now();
   {
+    const std::string text = rex::lp3diag::SummaryText();
     std::ofstream out(dir / "io.txt", std::ios::binary);
-    out << rex::lp3diag::SummaryText();
+    out.write(text.data(), std::streamsize(text.size()));
   }
+  const double io_ms = ms_since(step);
+  step = CaptureClock::now();
   {
-    std::ofstream out(dir / "estado.txt", std::ios::binary);
+    std::ostringstream out;  // lp3-nx (2026-11-26): made here, written below in one call
     out << "Lost Planet 3 (lp3-nx) capture " << n << " (" << reason << ") at " << LocalTime() << ", uptime "
         << rex::lp3diag::UptimeS() << " s\n"
         << RexAppBuildStamp() << "\n\n"
@@ -190,12 +225,17 @@ inline void Capture(const char* reason) {
     static char chains[65536];
     const size_t len = RexGuestCallChains(chains, sizeof(chains));
     out << (len ? std::string(chains, len) : std::string("(none: the guest has no threads yet)\n"));
+    const std::string text = out.str();
+    std::ofstream file(dir / "estado.txt", std::ios::binary);
+    file.write(text.data(), std::streamsize(text.size()));
   }
+  const double estado_ms = ms_since(step);
 #if REX_PLATFORM_SWITCH
   // The stall watchdog (profiler/switch_stall_watch.h) dumps every host thread on request: a file named stall_dump in
   // logs/rex/. It only runs when banjo_stall_watch_seconds is above 0 (lp3.toml); its dump goes to rex_profile.log.
   bool host_threads = false;
-  if (REXCVAR_GET(banjo_stall_watch_seconds) > 0) {
+  // lp3-nx (2026-11-25): only with lp3_diag_stall_dump: each dump stops every thread for 250-340 ms (test 13's hitches).
+  if (REXCVAR_GET(lp3_diag_stall_dump) && REXCVAR_GET(banjo_stall_watch_seconds) > 0) {
     if (const char* dir_rex = RexSwitchLogDir(); dir_rex && dir_rex[0]) {
       std::ofstream trigger(std::string(dir_rex) + "stall_dump", std::ios::binary);
       host_threads = trigger.good();
@@ -203,15 +243,19 @@ inline void Capture(const char* reason) {
   }
   REXLOG_INFO("[LP3 captura] host thread dump: {}", host_threads
                   ? "asked of the stall watchdog (see logs/rex/rex_profile.log)"
-                  : "not asked (set banjo_stall_watch_seconds = 5 in lp3.toml to have it)");
+                  : "not asked (set lp3_diag_stall_dump = true and banjo_stall_watch_seconds = 5 in lp3.toml to have it)");
 #endif
   // The picture on screen: a 24-bit BMP (no compression to write, opens anywhere), from the renderer's next Present.
   std::string frame_note = RendererActive() ? "the renderer gave no picture" : "none, no renderer in this build";
   uint32_t w = 0, h = 0;
   size_t stride = 0;
   std::vector<uint8_t> rgbx;
-  if (RendererActive() && c.grab_frame && c.grab_frame(w, h, stride, rgbx) && w && h &&
-      rgbx.size() >= size_t(h - 1) * stride + size_t(w) * 4) {
+  double grab_ms = 0, bmp_ms = 0;
+  step = CaptureClock::now();
+  const bool grabbed = RendererActive() && c.grab_frame && c.grab_frame(w, h, stride, rgbx);
+  grab_ms = ms_since(step);
+  if (grabbed && w && h && rgbx.size() >= size_t(h - 1) * stride + size_t(w) * 4) {
+    step = CaptureClock::now();
     const auto qdir = c.exe_dir / "lp3_diag" / "quadros";
     std::filesystem::create_directories(qdir, ec);
     const auto path = qdir / fmt::format("captura_{:03d}.bmp", n);
@@ -229,27 +273,34 @@ inline void Capture(const char* reason) {
     hdr[26] = 1;
     hdr[28] = 24;
     put32(34, image_size);
-    std::ofstream out(path, std::ios::binary);
-    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
-    std::vector<uint8_t> line(row, 0);
+    // lp3-nx (2026-11-26): the whole file in one buffer and one write (was the header, then 720 row writes).
+    std::vector<uint8_t> bmp(file_size, 0);
+    std::memcpy(bmp.data(), hdr, sizeof(hdr));
     for (uint32_t y = 0; y < h; ++y) {  // BMP rows go bottom-up, BGR
       const uint8_t* src = rgbx.data() + size_t(h - 1 - y) * stride;
+      uint8_t* line = bmp.data() + 54 + size_t(y) * row;
       for (uint32_t x = 0; x < w; ++x) {
         line[x * 3 + 0] = src[x * 4 + 2];
         line[x * 3 + 1] = src[x * 4 + 1];
         line[x * 3 + 2] = src[x * 4 + 0];
       }
-      out.write(reinterpret_cast<const char*>(line.data()), row);
     }
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bmp.data()), std::streamsize(bmp.size()));
+    out.flush();
     frame_note = out.good() ? fmt::format("{} ({}x{})", path.string(), w, h) : "the BMP could not be written";
+    bmp_ms = ms_since(step);
   }
-  REXLOG_INFO("[LP3 captura] done: log_recente.txt ({} lines), io.txt, estado.txt in {}; frame: {}", lines, dir.string(),
-              frame_note);
+  REXLOG_INFO("[LP3 captura] done: log_recente.txt ({} lines), io.txt, estado.txt in {}; frame: {}; times: log_recente "
+              "{:.0f} ms, io {:.0f} ms, estado {:.0f} ms, frame grab {:.0f} ms, BMP {:.0f} ms, {:.0f} ms in all",
+              lines, dir.string(), frame_note, log_ms, io_ms, estado_ms, grab_ms, bmp_ms, ms_since(capture_start));
 }
 
 // A chord of the port menu model (rex::input::nx::Chord): logged, and L3 + R3 writes the capture.
 inline void OnChord(int chord) {
-  const char* menu_note = RendererActive() ? "the menu opens" : "the menu is not drawn: this build has no renderer";
+  // lp3-nx (2026-11-25): the chord is only passed on here; the menu opens when the UI thread gets to it (the game menu's
+  // "game menu: open" line says when).
+  const char* menu_note = RendererActive() ? "passed to the menu" : "the menu is not drawn: this build has no renderer";
   switch (chord) {
     case 0:
       REXLOG_INFO("[LP3 menu] chord + and - (quick menu) detected: {}", menu_note);
@@ -258,8 +309,14 @@ inline void OnChord(int chord) {
       REXLOG_INFO("[LP3 menu] chord L + R + Right (advanced menu) detected: {}", menu_note);
       break;
     case 2:
-      REXLOG_INFO("[LP3 menu] chord L3 + R3 (diagnostic capture) detected");
-      Capture("L3+R3");
+      if (C().capture_pending.exchange(true))
+        REXLOG_INFO("[LP3 menu] chord L3 + R3 (diagnostic capture) detected: a capture is still being written, this one "
+                    "is left out");
+      else {
+        // lp3-nx (2026-11-26, review t20): the draw-log burst starts at the press (the capture's worker comes later).
+        renut::gpu::Lp3RequestDrawLogBurst();
+        REXLOG_INFO("[LP3 menu] chord L3 + R3 (diagnostic capture) detected: written by the diagnostics thread");
+      }
       break;
     default:
       break;
@@ -286,6 +343,10 @@ inline void Start() {
       if (!captured && now >= after) {
         captured = true;
         Capture("lp3_diag_after_s");
+      }
+      if (ctx.capture_pending.load()) {  // lp3-nx (2026-11-25): the L3 + R3 capture, off the UI thread
+        Capture("L3+R3");
+        ctx.capture_pending.store(false);
       }
       if (now >= next_beat_s) {
         next_beat_s = now + (now < 300.0 ? 10.0 : 60.0);

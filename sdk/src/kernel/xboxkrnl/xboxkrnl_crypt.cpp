@@ -13,6 +13,8 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <cstring>
+#include <random>
 
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -327,7 +329,13 @@ u32 XeCryptBnDwLePkcs1Verify_entry(mapped_void hash, mapped_void sig, u32 size) 
 }
 
 void XeCryptRandom_entry(mapped_void buf, u32 buf_size) {
-  std::memset(buf, 0xFD, buf_size);
+  // lp3-nx 2026-11-30: real random bytes instead of a constant 0xFD fill (see NetDll_XNetRandom).
+  thread_local std::random_device rd;
+  auto* out = reinterpret_cast<uint8_t*>(static_cast<void*>(buf));
+  for (u32 i = 0; i < buf_size; i += 4) {
+    uint32_t v = rd();
+    std::memcpy(out + i, &v, std::min<u32>(4, buf_size - i));
+  }
 }
 
 struct XECRYPT_DES_STATE {

@@ -94,6 +94,15 @@ REXCVAR_DEFINE_BOOL(blur_renut_record_memo_local, true, "Banjo/Enhancements",
                     "recording thread through the record mutex (the job workers waited on it 7 % of their time). Off: "
                     "the global generation and pending count, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// dmc_devil-nx (527367bb, its RecordDeferredDraw): see RecordDeferredDraw below.
+REXCVAR_DEFINE_BOOL(dmc_record_index_pending_count, true, "Banjo/Enhancements",
+                    "dmc_devil-nx (a fix of port 315): a BeginIndexedVertices draw recorded into a command buffer "
+                    "counts its index data as a pending entry of its own in the device's counts, as the flush and "
+                    "ReleaseCommandBuffer count each entry down. With one count for its two entries the counts wrapped "
+                    "at the flush, read 0 while the next Begin*Vertices draw's data waited (so the hooks' fast path did "
+                    "not copy it before the game wrote the draw after it there), and kept the record memo and the flush "
+                    "fast path off for the device. false: one count, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_set_words_changed, true, "Banjo/Enhancements",
                     "Renut's command buffer recording: an op notes the words set since Begin (halo3-nx's inherit) from "
                     "the chunks that changed since its device's previous op only (exact). false: every op scans the "
@@ -1235,6 +1244,11 @@ void NoteUnmarked(const u8 *device, const u8 *shadow, uint64_t chunks, OpKind ki
   }
   // banjo-nx (2026-10-26, setter rewrite): with the setters' tags kept apart, a write they covered by a tag alone
   // could be the one missed: their tags go back into the devices first, and only a miss after that stops the marks.
+  if (native::g_tags_narrow) {  // ssasr-nx (941eac99, N18; port 388): a change the tags missed: every state tag all 17
+    native::g_tags_narrow = false;
+    RGPU_ERROR("Recording from marks: a device chunk changed without a mark; ssasr_tags_narrow off from now on (every "
+               "state tag stands for all 17 render-state chunks again)");
+  }
   if (!verify && native::g_tags_apart) {
     native::g_tags_apart = false;
     RGPU_ERROR("Recording from marks: a device chunk changed without a mark; the setters' tags go into the devices again "
@@ -3962,18 +3976,34 @@ void RecordDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up
     op->call.up_indices = u32(CopyIn(*buffer, call.up_indices, up_index_bytes));
 }
 
-void RecordDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes) {
+void RecordDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes,
+                        const u8 *index_scratch, u32 index_bytes) {
+  static const bool count_each = REXCVAR_GET(dmc_record_index_pending_count);
   HostCommandBuffer *buffer = nullptr;
   Op *op = NewOp(device_va, OpKind::Draw, &buffer);
   if (!op)
     return;
   SetOpCall(op->call, call, GuestPtr<const u8>(device_va));
-  op->call.up_vertices = u32(Reserve(*buffer, bytes));  // (Begin*Vertices draws have no indices)
+  op->call.up_vertices = u32(Reserve(*buffer, bytes));  // (BeginVertices draws have no indices)
+  // deadpool-nx: BeginIndexedVertices' indices, copied with the vertices (none from BeginVertices: as before).
+  if (index_scratch && index_bytes)
+    op->call.up_indices = u32(Reserve(*buffer, index_bytes));
   std::lock_guard lock(g_record_mutex);
   g_pending_vertices.push_back(
       {device_va, RecordingBuffer(device_va), op->call.up_vertices, scratch, bytes});
+  if (index_scratch && index_bytes)
+    g_pending_vertices.push_back(
+        {device_va, RecordingBuffer(device_va), op->call.up_indices, index_scratch, index_bytes});
   g_recording_devices[device_va].pending.fetch_add(1, std::memory_order_acq_rel);  // blur-nx (2026-11-17)
   PendingOf(device_va).fetch_add(1, std::memory_order_acq_rel);
+  // dmc_devil-nx (527367bb; dmc_record_index_pending_count): the index entry pushed above is counted too. FlushPending
+  // and ReleaseCommandBuffer take one count off per entry; one count for two entries left the device's counts at ~0
+  // after the flush, then 0 with the next draw's entry still in g_pending_vertices (FlushRecordedVertices' fast path
+  // and NewOp's memo then skipped its copy until the game had written the next draw's data over the scratch).
+  if (count_each && index_scratch && index_bytes) {
+    g_recording_devices[device_va].pending.fetch_add(1, std::memory_order_acq_rel);
+    PendingOf(device_va).fetch_add(1, std::memory_order_acq_rel);
+  }
   SyncPendingCount();
 }
 
@@ -4084,13 +4114,19 @@ void RecordRun(u32 device_va, u32 command_buffer_va) {
     op->command_buffer = command_buffer_va;
 }
 
+// ssasr-nx (2026-11-26, batch 4 #15): this device's count of waiting recorded vertices, for the hooks' inline check
+// (command_buffers.h RecordedVerticesNoneFor).
+std::atomic<u32> *const g_recorded_pending_by_device = g_pending_by_device;
+
 void FlushRecordedVertices(u32 device_va) {
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_callbacks_fast): every hook calls this first; nothing pending (always so without
   // command buffers, SA2's case) needs no lock. g_pending_count is kept under g_record_mutex (SyncPendingCount).
   // blur-nx (2026-11-17, blur_renut_flush_fast_local): this device's count (FlushDevicePending takes nothing else).
   static const bool local = REXCVAR_GET(blur_renut_flush_fast_local);
-  if (HookFastPathsOn() && (local ? PendingOf(device_va).load(std::memory_order_acquire) == 0
-                                  : g_pending_count.load(std::memory_order_acquire) == 0))
+  // ssasr-nx (2026-11-27, the host follow-up): relaxed loads (were acquire, an LDAR at every hook): nonzero takes
+  // g_record_mutex below, which orders the pending lists.
+  if (HookFastPathsOn() && (local ? PendingOf(device_va).load(std::memory_order_relaxed) == 0
+                                  : g_pending_count.load(std::memory_order_relaxed) == 0))
     return;
   std::lock_guard lock(g_record_mutex);
   FlushDevicePending(device_va);
@@ -4603,6 +4639,34 @@ bool TilesOnce(u32 device_va, const u8 *device, u32 command_buffer_va, const std
       why = 4;
     else if (!SameButPredication(g_held.run->running, run->running, differs))
       why = 2;
+    // banjo-nx (2026-11-23, the Nutty Acres GPU work): N&B's twin runs are all refused as "another buffer" (every frame's
+    // tiled scene, so its vertex, tessellation and memexport work runs once per tile). What differs, for the first 24:
+    // the two buffers' addresses, their run's recordings, and the top recordings' sizes and op kinds.
+    if (why == 0) {
+      static uint32_t logged = 0;
+      if (logged < 24) {
+        ++logged;
+        const auto top_of = [](const BufferSet &set, u32 va) -> const HostCommandBuffer * {
+          auto it = set.find(va);
+          return it == set.end() ? nullptr : it->second.get();
+        };
+        const HostCommandBuffer *a = top_of(g_held.run->buffers, g_held.command_buffer);
+        const HostCommandBuffer *b = top_of(run->buffers, command_buffer_va);
+        u32 draws_a = 0, draws_b = 0, runs_a = 0, runs_b = 0;
+        if (a)
+          for (const Op &op : a->ops) draws_a += op.kind == OpKind::Draw, runs_a += op.kind == OpKind::Run;
+        if (b)
+          for (const Op &op : b->ops) draws_b += op.kind == OpKind::Draw, runs_b += op.kind == OpKind::Run;
+        const bool same_arena = a && b && a->arena.size() == b->arena.size() &&
+                                std::memcmp(a->arena.data(), b->arena.data(), a->arena.size()) == 0;
+        RGPU_INFO("[renut] tiles once, another buffer: held {:08X} ({} buffers, top {} ops {} draws {} runs, arena {} B), "
+                  "this {:08X} ({} buffers, top {} ops {} draws {} runs, arena {} B), the same recording object {}, "
+                  "arenas equal {}, tiles {} predication {:08X} after {:08X}",
+                  g_held.command_buffer, g_held.run->buffers.size(), a ? a->ops.size() : 0, draws_a, runs_a,
+                  a ? a->arena.size() : 0, command_buffer_va, run->buffers.size(), b ? b->ops.size() : 0, draws_b,
+                  runs_b, b ? b->arena.size() : 0, a == b, same_arena, tiles, predication, g_held.predication);
+      }
+    }
     if (why < 0) {
       // The twin: one run for both. The running device's own predication word is both tiles' too (draws that set none
       // take it); the replay's mask is the union.
@@ -4690,6 +4754,9 @@ void QueueRunCommandBuffer(u32 device_va, u32 command_buffer_va) {
       NoteCommandBufferRun(reinterpret_cast<const void *>(uintptr_t(recording->id)), draws, swap);
     }
   }
+  // banjo-nx (2026-11-23): a draw held for its tile twin (backend/queued.cpp, banjo_renut_tile_twin_merge) goes first,
+  // before TilesOnce may hold this run: at most one thing held at a time.
+  render_thread::RunBeforePushHook(2);
   // vivapinata-nx (2026-11-11, vivapinata_tiles_once): a tile's run may wait for its twin (TilesOnce).
   if (TilesOnce(device_va, device, command_buffer_va, run))
     return;

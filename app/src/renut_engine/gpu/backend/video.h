@@ -27,7 +27,14 @@ namespace renut::gpu {
 
 constexpr uint32_t kFramesInFlight = 2;
 constexpr uint32_t kTextureDescriptorCount = 8192;
-constexpr uint32_t kSamplerDescriptorCount = 1024;  // vivapinata-nx: 256 before the families below
+// vivapinata-nx: 256 before the families below; asura-nx: 1024 before.
+#if defined(PLUME_DEKO3D)
+constexpr uint32_t kSamplerDescriptorCount = 4096;  // Maxwell TSC max (12-bit sampler ID in DkResHandle)
+#else
+// renut-ultimate (port 310's hardening): 1024 as before off deko3d: plume_d3d12.cpp's sampler heap holds 1024
+// (SamplerDescriptorHeapSize), and 2048 stopped the PC's D3D12 start ("Allocator was unable to find free space").
+constexpr uint32_t kSamplerDescriptorCount = 1024;
+#endif
 constexpr uint32_t kInvalidDescriptor = UINT32_MAX;
 
 // Fixed bindless slots. The table is shared by the 2D, 3D and cube arrays the
@@ -137,12 +144,16 @@ struct VideoState {
   // game's kicks: the list the slot records into now (command_lists[slot] or one of kick_lists[slot]), the kick lists
   // taken in the slot's frame, the list ended at the last kick and not yet submitted (with the cleaner's ticket for
   // its memory), and the draws recorded into the open list.
-  static constexpr uint32_t kKickLists = 6;  // banjo-nx (2026-10-20): 3 a frame, 6 with banjo_deko3d_eager_kicks
+  // lp3-nx (2026-11-28, t42-early-occlusion.md): 10 (was 6), so the early submits after the occlusion batch do not use up
+  // the eager pieces.
+  static constexpr uint32_t kKickLists = 10;  // banjo-nx (2026-10-20): 3 a frame, 6 with banjo_deko3d_eager_kicks
   std::unique_ptr<plume::RenderCommandList> kick_lists[kFramesInFlight][kKickLists];
   plume::RenderCommandList *slot_list[kFramesInFlight] = {};
   uint32_t kick_lists_used[kFramesInFlight] = {};
   plume::RenderCommandList *pending_list = nullptr;
   uint64_t pending_ticket = 0;
+  // lp3-nx (2026-11-28, t42-early-occlusion.md): the list_generation of pending_list.
+  uint64_t pending_generation = 0;
   uint32_t list_draws = 0;
   // Port 164 (banjo_deko3d_progressive_submit): the frame's draws so far and the previous frame's (the piece size).
   uint32_t frame_draws = 0, last_frame_draws = 0;
@@ -202,6 +213,18 @@ struct VideoState {
   // halo3-nx (2026-11-03): SyncColorViewLocked's, by the target's format.
   std::unique_ptr<plume::RenderShader> view_fp10_encode_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_pipelines;
+  // asura-nx (asura_renut_view_sync_32bpp): the other 32bpp EDRAM pairs, by the target's format; made only with the
+  // key on.
+  std::unique_ptr<plume::RenderShader> view_fp10_encode_1x_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_1x_pipelines;
+  std::unique_ptr<plume::RenderShader> view_fp10_decode_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_decode_pipelines;
+  std::unique_ptr<plume::RenderShader> view_fp10_decode_m0_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_decode_m0_pipelines;
+  // S4ep2-XBLA-nx (s4ep2_view_sync_32float, with asura_renut_view_sync_32bpp): the 32_FLOAT pairs, by the target's
+  // format; made only with both keys on.
+  std::unique_ptr<plume::RenderShader> s4ep2_view_bits_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> s4ep2_view_bits_pipelines;
   // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve) and its pipelines by destination format.
   std::unique_ptr<plume::RenderShader> sample_grid_resolve_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> sample_grid_pipelines;
@@ -219,6 +242,10 @@ struct VideoState {
   // shader (depth_resolve_float_ps).
   std::unique_ptr<plume::RenderShader> sasrt_depth_float_ps;
   std::unique_ptr<plume::RenderPipeline> sasrt_depth_float_pipeline;
+  // dmc_devil-nx (e3cbf45e, its A/B 261): the same with one target, the float alone (a framebuffer of the destination
+  // only, no words target bound). Made only with dmc_gpu_depth_resolve_float_only_fb on (render/draw.cpp's
+  // ResolveDepth); null otherwise, which leaves every depth resolve as before.
+  std::unique_ptr<plume::RenderPipeline> sasrt_depth_float_only_pipeline;
   // Host mip levels of scaled resolve destinations (textures.cpp); null when
   // it failed to build, which leaves them single-level.
   std::unique_ptr<plume::RenderShader> texture_mip_ps;
@@ -228,6 +255,10 @@ struct VideoState {
   // Expands point-list draws into point sprites (pipeline.cpp); null like
   // rectangle_list_gs, which leaves them single-pixel points.
   std::unique_ptr<plume::RenderShader> point_sprite_gs;
+  // ilomilo-nx (2026-11-25, ilomilo_renut_gs_no_clip): the two without the clip distance, for the draws whose vertex
+  // shader writes none (pipeline.cpp); null when the key is off or without geometry shader support.
+  std::unique_ptr<plume::RenderShader> rectangle_list_noclip_gs;
+  std::unique_ptr<plume::RenderShader> point_sprite_noclip_gs;
 
   // Layout of the recompiled guest shaders (see pipeline.h).
   std::unique_ptr<plume::RenderPipelineLayout> draw_layout;
@@ -326,6 +357,9 @@ inline VideoState &State() {
   return s ? *s : StateSlow();
 }
 
+// lp3-nx (2026-11-28, t42-early-occlusion.md): what Video::KickLocked(force_through) did.
+enum EarlySubmitResult { kKickNormal = 0, kEarlySubmitted, kEarlyEmpty, kEarlyNoList, kEarlyOff, kEarlyCovered, kEarlyResultCount };
+
 class Video {
 public:
   // UI thread. Creates the plume device, swapchain and renderer pipelines.
@@ -377,7 +411,11 @@ public:
   // banjo-nx (2026-10-19, banjo_deko3d_kick_submit / banjo_deko3d_ring_cleaner): the game kicked its ring and its
   // fills are done (QueueKickFlush): the upload ring written so far goes to the cleaner, the list ended at the last
   // kick to the GPU, and the open list ends here when it holds enough draws. And a draw recorded into the open list.
-  static void KickLocked();
+  // lp3-nx (2026-11-28, t42-early-occlusion.md): with force_through (a list generation, UINT64_MAX: the open list) a
+  // list holding draws is ended and submitted at once, as at an eager kick; the result tells what happened.
+  static int KickLocked(uint64_t force_through = 0);
+  // lp3-nx (2026-11-28, t42-early-occlusion.md): the newest list generation handed to the GPU; any thread.
+  static uint64_t SubmittedGeneration();
   static void NoteDrawLocked();
   static plume::RenderCommandList *CommandListLocked();
   static UploadRing &UploadsLocked();

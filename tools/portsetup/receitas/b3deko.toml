@@ -1,0 +1,73 @@
+# Receita do port Dragon Ball Z Budokai 3 (B3deko, renderizador Deko) - Xbox 360 USA/Japan.
+# Fonte dos valores: Budokai3-nx\tools (extract_game.py, shaders.py, b3_installer.py, shader_layout.json) e a instalacao
+# de referencia B3deko\ (release v0.1.62-installer). Mensagens do programa em ingles; comentarios aqui em portugues.
+
+[game]
+id        = "b3deko"
+title     = "Dragon Ball Z Budokai HD Collection (Xbox 360, USA/Japan) - Budokai 3 port"
+folder    = "B3deko"        # vira switch\B3deko no cartao
+nro_version = "0.1.62"      # versao do NRO a que estes hashes correspondem
+need_gb   = 3               # espaco livre exigido na saida (o instalador em Python pedia 3 GB)
+done_message = "Put B3.nro and budokai3.toml of the release next to it if they are not there yet."
+
+[disc]
+xex        = "dbz3/yae3_xenon.xex"
+xex_sha256 = "b40bba40cfd6c90cb269ebf5020818924f43109bcc86827a3cc37124c052a26b"   # extract_game.py XEX_SHA256
+hint       = "Use the USA/Japan release of Dragon Ball Z Budokai HD Collection (plain .iso, not CCI, GOD or ZAR). The European disc is not supported."
+
+[[copy]]
+from = "dbz3/yae3_xenon.xex"
+to   = "default.xex"
+
+[[copy]]
+from = [
+  "dbz3/us/adx_jpn.afs", "dbz3/us/adx_usa.afs", "dbz3/us/data_cmn.afs", "dbz3/us/data_fra.afs", "dbz3/us/data_spn.afs",
+  "dbz3/us/data_usi.afs", "dbz3/us/data_yah.afs", "dbz3/us/ending00.sfd", "dbz3/us/ending01.sfd", "dbz3/us/lang_jpn.afs",
+  "dbz3/us/lang_usa.afs", "dbz3/us/opening.sfd",
+]
+to = "us/"       # os nomes ficam como no disco (Ending00.sfd...), como no instalador em Python
+
+[extract]
+extractor = "xex"
+xex       = "default.xex"                  # em game_root
+layout    = "data/b3_shader_layout.json"   # originals, variants (patch por fatia/XOR), codegen, vertex_probes
+
+[translate]
+backend       = "nfsp"
+xenosrecomp   = "tools/XenosRecomp.exe"    # dxcompiler.dll na mesma pasta
+shader_common = "data/shader_common_b3.h"
+spirv_cross   = "tools/spirv-cross.exe"
+uam           = "tools/uam.exe"
+layout        = "data/b3_shader_layout.json"
+ram_per_job_mb = 1500
+
+[pack]
+library        = "b3_shaders.nfsp"
+cache          = "shadercache_dksh.bin"
+texture_prefix = "b3_guest_texture"
+# O NRO rejeita o cache inteiro se este id nao for igual ao IdCompilador() de sdk/src/ui/deko3d/cache_dksh.cpp.
+compiler_id    = "uam 1.1.0 + SwitchWakerHD 2d147aa (patches 1-7); SPIRV-Cross vulkan-sdk-1.4.363.0; GLSL revision 1"
+dof_shader     = "63E1987853442D42"        # pixel shader do DOF reduzido (kDekoDofReduzido)
+dof_variant    = 0x10000000
+probe_variant  = 0x20000000                # kDekoProbeVertices
+
+# Hashes das saidas da instalacao de referencia (acceptance2: 3 min, iguais ao pacote testado no console).
+[[expect]]
+file   = "b3_shaders.nfsp"
+size   = 1973244
+sha256 = "eb178b1d0eede65a29117d14cdd85461a4fd1829290eab9425b7702199a3e185"
+
+[[expect]]
+file   = "shadercache_dksh.bin"
+size   = 926112
+sha256 = "398bed1fa867b5cac70f829296b242b241c4a10e3bcf7a15a2a15354f46bd943"
+
+# Arquivos do release que ficam ao lado do instalador (--extras) e vao para switch\B3deko (como OPTIONAL_FILES do Python).
+[[extra]]
+from = "B3.nro"
+[[extra]]
+from = "budokai3.toml"
+[[extra]]
+from = "LEIA-ME.txt"
+[[extra]]
+from = "traducao/ptbr.b3tr"

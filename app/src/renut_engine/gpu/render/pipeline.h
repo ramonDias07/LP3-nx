@@ -109,7 +109,10 @@ struct PipelineKey {
   //   [7] the pixel shader's 910 (32 registers at most) when bit 0 (sasrt_gpu_gpr_cap) or bit 1 (sasrt_gpu_gpr_cap_filter)
   //   [8] the vertex shader's 940: bit r set: float constant r (r < 31) is an export address register whose z word (as
   //       the shader's constant buffer has it) is [9], [10] or [11] (941-943) by its order among the set bits
-  uint32_t sasrt_words[20];  // sasrt-nx: [12]-[19] the fifth round (2026-11-09, constants 950-973)
+  //   [12]-[19] the fifth round (sasrt-nx, 2026-11-09): fetch constants 0-7's conversion words (950-957) and 3D / cube
+  //       exponents (958-973); [20]-[23] (lp3-nx, 2026-11-25; list version 8) fetch constants 8-15's conversion words
+  //       (978-985), 16 bits each as in [12]-[15]
+  uint32_t sasrt_words[24];
 };
 
 // banjo-nx (banjo_gpu_blend_skip): for the key's other fields, 1 when its one target keeps its value for a source alpha
@@ -150,6 +153,9 @@ void SyncPipelineListLocked();
 // layout and host shaders exist; Stop at shutdown.
 void StartPipelinePrebuild();
 void StopPipelinePrebuild();
+// lp3-nx (2026-11-26): banjo_deko3d_variant_log's queued lines written and flushed now (at shutdown; a thread of the
+// log's own writes them every second otherwise).
+void FlushVariantLog();
 
 // The game made a shader object of this cache entry (any thread, any time).
 void PipelineShaderLoaded(const ShaderCacheEntry *entry);

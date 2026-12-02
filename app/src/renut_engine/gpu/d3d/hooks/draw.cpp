@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 
 #include "renut_engine/gpu/banjo_renut_select.h"
@@ -36,9 +37,33 @@
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/render/occlusion.h"  // lp3-nx (2026-11-28, t41-begin-indexed-vertices.md): NoteBeginIndexedDraw
 #include "renut_engine/gpu/backend/video.h"
 #include "profiler/profiler.h"  // katamari-nx: the frame boundary at Present
 #include <atomic>
+#include <rex/cvar.h>
+
+REXCVAR_DEFINE_BOOL(lp3_renut_indexed_up, true, "Banjo/Renut",
+                    "lp3-nx: D3DDevice_DrawIndexedVerticesUP (guest 823E2A98) is drawn by Renut. Scaleform draws every "
+                    "filled shape and image through it (menu backdrop, logo, button icons); unhooked, the game's own "
+                    "code wrote those draws into the unread ring. Off: the game's code, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// lp3-nx (2026-11-28, t41-begin-indexed-vertices.md): D3DDevice_BeginIndexedVertices (guest 823E2548) hands out host-side
+// scratch memory and its draw is queued at the matching End (823E2A88) like a DrawIndexedVerticesUP draw.
+REXCVAR_DEFINE_BOOL(lp3_renut_begin_indexed_vertices, true, "Banjo/Renut",
+                    "lp3-nx: D3DDevice_BeginIndexedVertices (guest 823E2548) is drawn by Renut: UE3's shadow-frustum "
+                    "occlusion queries draw their volumes through it (sub_82C14D88); unhooked, the packet went to the "
+                    "unread ring and the query counted nothing. Off: the game's code, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#include <rex/cvar.h>
+
+// deadpool-nx (2026-11-17, its checkpoint 8c90b5ca): D3DDevice_DrawIndexedVerticesUP below.
+REXCVAR_DEFINE_BOOL(deadpool_up_min_vertex, true, "Banjo/Enhancements",
+                    "deadpool-nx (exact for legal indices): DrawIndexedVerticesUP copies the NumVertices vertices from "
+                    "MinVertexIndex on (the base vertex -MinVertexIndex), not MinVertexIndex + NumVertices from vertex 0, "
+                    "and a draw with no vertex or no index is not queued. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 using namespace renut::gpu;
 
@@ -194,15 +219,51 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
                                           u32 index_format, u32 vertex_data, u32 stride) {
   if (!Active() || !index_data || !vertex_data)
     return;
+  // lp3-nx (2026-11-26, test 17: the console froze at a grenade's explosion with no report): this entry point takes its
+  // sizes and pointers from the game as they come, and since 0dd0c4b3 its draws reach the GPU. A draw whose sizes are
+  // out of any real use, or whose indices reach past the vertices given, is left out and logged.
+  {
+    const bool wide = (index_format & 4) != 0;
+    const u32 vertices = min_vertex + num_vertices;
+    bool bad = stride == 0 || stride > 1024 || index_count == 0 || index_count > 0x100000 || vertices == 0 ||
+               vertices > 0x100000 || vertices < num_vertices ||
+               uint64_t(vertices) * stride > (32u << 20);  // (review M3) the copy the queue makes of them
+    u32 highest = 0;
+    if (!bad) {
+      const u8 *indices = GuestPtr<const u8>(index_data);
+      for (u32 i = 0; i < index_count; ++i) {
+        const u32 value = wide ? (u32(indices[i * 4]) << 24 | u32(indices[i * 4 + 1]) << 16 |
+                                  u32(indices[i * 4 + 2]) << 8 | u32(indices[i * 4 + 3]))
+                               : (u32(indices[i * 2]) << 8 | u32(indices[i * 2 + 1]));
+        if (value != (wide ? 0xFFFFFFFFu : 0xFFFFu))  // (review L4) a strip's restart index
+          highest = value > highest ? value : highest;
+      }
+      bad = highest >= vertices;
+    }
+    if (bad) {
+      static std::atomic<uint32_t> logged{0};
+      if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
+        RGPU_WARN("[LP3 gfx] DrawIndexedVerticesUP left out: primitive {} vertices {}+{} indices {} (highest {}) format {} "
+                  "stride {}", primitive, min_vertex, num_vertices, index_count, highest, index_format, stride);
+      return;
+    }
+  }
+  // deadpool-nx (deadpool_up_min_vertex): the vertices the indices can name only (D3D: MinVertexIndex <= every index <
+  // MinVertexIndex + NumVertices); BindStreams reads from base vertex + the lowest index, the same vertex as before.
+  static const bool up_min_vertex = REXCVAR_GET(deadpool_up_min_vertex);
+  if (up_min_vertex && (!num_vertices || !index_count))
+    return;
   DrawCall call;
   call.primitive = primitive;
   call.indexed = true;
+  if (up_min_vertex)
+    call.base_vertex = -i32(min_vertex);
   call.count = index_count;
   call.up_indices = GuestPtr<const u8>(index_data);
   call.up_indices_32 = (index_format & 4) != 0;  // D3DFMT_INDEX32
-  call.up_vertices = GuestPtr<const u8>(vertex_data);
+  call.up_vertices = GuestPtr<const u8>(up_min_vertex ? vertex_data + min_vertex * stride : vertex_data);
   call.up_stride = stride;
-  call.up_vertex_count = min_vertex + num_vertices;
+  call.up_vertex_count = up_min_vertex ? num_vertices : min_vertex + num_vertices;
   const u32 vertex_bytes = call.up_vertex_count * stride;
   const u32 index_bytes = index_count * (call.up_indices_32 ? 4 : 2);
   if (IsRecordingCommandBuffer(device))
@@ -211,12 +272,144 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
     QueueDraw(device, call, vertex_bytes, index_bytes);
 }
 
+// lp3-nx (2026-11-28, t41-begin-indexed-vertices.md): the draw a D3DDevice_BeginIndexedVertices call opened (guest 823E2548;
+// its callers write the indices and vertices it hands out, then End it: 823E2A88, state.cpp). Per thread: Begin and End
+// run on one game thread, and the memory is that device's scratch (VerticesScratch).
+struct IndexedPending {
+  u32 device = 0;  // 0: none open
+  u32 primitive = 0;
+  u32 vertex_count = 0;
+  u32 index_count = 0;
+  u32 stride = 0;
+  u32 vertices = 0;  // guest addresses in the device's scratch
+  u32 indices = 0;
+  bool wide = false;  // D3DFMT_INDEX32
+};
+thread_local IndexedPending t_indexed;
+std::atomic<uint32_t> g_indexed_left_out{0};
+
+// lp3-nx (2026-11-28, t41): the guest signature (read from sub_823E2548 and its caller sub_82C14D88): r3 device, r4
+// primitive (the Xenos type the packet carries), r5 index offset (the packet's VGT_INDX_OFFSET; 0 for the shadow volumes),
+// r6 vertex count, r7 index count, r8 index format (bit 2: 32 bit), r9 stride in bytes, r10 and the ninth argument
+// (stack, r1 + 0x54) the guest addresses the index and vertex memory addresses are stored to; returns 0, or E_OUTOFMEMORY.
+// The original allocates both from the ring (vertices aligned 16, then indices); here both are in the device's scratch.
+constexpr u32 kIndexedVertexAlign = 16;
+
+u32 IndexedVertexBytes(u32 vertex_count, u32 stride) { return (vertex_count * stride + kIndexedVertexAlign - 1) & ~(kIndexedVertexAlign - 1); }
+
+// True when Renut takes this call; false: the game's original runs (sizes outside any real use, or a nonzero index offset).
+bool BeginIndexedUsable(u32 device, u32 base_vertex, u32 vertex_count, u32 index_count, u32 index_format, u32 stride,
+                        u32 pp_index, u32 pp_vertex) {
+  const bool wide = (index_format & 4) != 0;
+  const bool ok = device && pp_index && pp_vertex && base_vertex == 0 && vertex_count != 0 && vertex_count <= 0x100000 &&
+                  index_count != 0 && index_count <= 0x100000 && stride >= 4 && stride <= 1024 && (stride & 3) == 0 &&
+                  uint64_t(IndexedVertexBytes(vertex_count, stride)) + uint64_t(index_count) * (wide ? 4 : 2) <=
+                      kVerticesScratchSize;
+  if (!ok) {
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_WARN("[LP3 gfx] BeginIndexedVertices left to the game's code: offset {} vertices {} indices {} format {} stride {}",
+                base_vertex, vertex_count, index_count, index_format, stride);
+  }
+  return ok;
+}
+
+// The open draw's indices and vertices are as the game wrote them: queued (or recorded) like a DrawIndexedVerticesUP draw.
+void QueueIndexedPending(IndexedPending &p) {
+  const u32 device = p.device;
+  p.device = 0;
+  if (!Active())
+    return;
+  const bool wide = p.wide;
+  const u8 *indices = GuestPtr<const u8>(p.indices);
+  const u8 *vertices = GuestPtr<const u8>(p.vertices);
+  if (!indices || !vertices)
+    return;
+  // As DrawIndexedVerticesUP_hook: an index past the vertices is left out (the draw would read past the copy).
+  u32 highest = 0;
+  for (u32 i = 0; i < p.index_count; ++i) {
+    const u32 value = wide ? (u32(indices[i * 4]) << 24 | u32(indices[i * 4 + 1]) << 16 | u32(indices[i * 4 + 2]) << 8 |
+                              u32(indices[i * 4 + 3]))
+                           : (u32(indices[i * 2]) << 8 | u32(indices[i * 2 + 1]));
+    if (value != (wide ? 0xFFFFFFFFu : 0xFFFFu))
+      highest = value > highest ? value : highest;
+  }
+  if (highest >= p.vertex_count) {
+    g_indexed_left_out.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
+      RGPU_WARN("[LP3 gfx] BeginIndexedVertices draw left out: primitive {} vertices {} indices {} (highest {}) format {} "
+                "stride {}", p.primitive, p.vertex_count, p.index_count, highest, wide ? 32 : 16, p.stride);
+    return;
+  }
+  static std::atomic<uint32_t> logged_first{0};
+  if (logged_first.fetch_add(1, std::memory_order_relaxed) < 4)
+    RGPU_INFO("[LP3 gfx] BeginIndexedVertices drawn by Renut: primitive {} vertices {} indices {} format {} stride {}",
+              p.primitive, p.vertex_count, p.index_count, wide ? 32 : 16, p.stride);
+  occlusion::NoteBeginIndexedDraw();  // the 10 s count: all, and those inside an open query
+  DrawCall call;
+  call.primitive = p.primitive;
+  call.indexed = true;
+  call.count = p.index_count;
+  call.up_indices = indices;
+  call.up_indices_32 = wide;
+  call.up_vertices = vertices;
+  call.up_stride = p.stride;
+  call.up_vertex_count = p.vertex_count;
+  const u32 vertex_bytes = p.vertex_count * p.stride;
+  const u32 index_bytes = p.index_count * (wide ? 4 : 2);
+  if (IsRecordingCommandBuffer(device))
+    RecordDraw(device, call, vertex_bytes, index_bytes);
+  else
+    QueueDraw(device, call, vertex_bytes, index_bytes);
+}
+
+// Queues this thread's open BeginIndexedVertices draw of 'device' (its End, or anything that would write over its scratch).
+void FlushIndexedPending(u32 device) {
+  IndexedPending &p = t_indexed;
+  if (p.device && p.device == device)
+    QueueIndexedPending(p);
+}
+
+// u32 D3DDevice_BeginIndexedVertices(D3DDevice*, primitive, indexOffset, vertexCount, indexCount, indexFormat, stride,
+//     void **ppIndexData, void **ppVertexData) [0x823E2548]; only called with BeginIndexedUsable.
+u32 D3DDevice_BeginIndexedVertices_hook(u32 device, u32 primitive, u32 /*base_vertex*/, u32 vertex_count,
+                                        u32 index_count, u32 index_format, u32 stride, u32 pp_index, u32 pp_vertex) {
+  IndexedPending &p = t_indexed;
+  if (p.device)  // one never ended: its data is still in its scratch, nobody has written over it
+    QueueIndexedPending(p);
+  // The device's previous Begin*Vertices data leaves the scratch before the game writes this draw's over it.
+  FlushDeferredVertices(device);
+  const u32 scratch = VerticesScratch(device);
+  if (!scratch) {
+    StoreU32(pp_index, 0);
+    StoreU32(pp_vertex, 0);
+    return kE_OUTOFMEMORY;
+  }
+  // The inline end (D3DDevice_EndIndexedVertices): m_pRing = [device + kDeviceOffsetVerticesRingEnd]; nothing was
+  // written to the ring.
+  StoreU32(device + d3d::kDeviceOffsetVerticesRingEnd, LoadU32(device + u32(offsetof(d3d::Device, m_pRing))));
+  const bool wide = (index_format & 4) != 0;
+  p.device = device;
+  p.primitive = primitive;
+  p.vertex_count = vertex_count;
+  p.index_count = index_count;
+  p.stride = stride;
+  p.wide = wide;
+  p.vertices = scratch;
+  p.indices = scratch + IndexedVertexBytes(vertex_count, stride);
+  StoreU32(pp_vertex, p.vertices);
+  StoreU32(pp_index, p.indices);
+  return 0;
+}
+
 // void *D3DDevice_BeginVertices(D3DDevice*, D3DPRIMITIVETYPE, UINT VertexCount,
 //                               UINT VertexStreamZeroStride) [0x821FBD30]
 // Callers write the vertices, then end inline by restoring m_pRing from the
 // device, so the draw's state is captured now and its vertices copied at the
 // device's next hook (FlushDeferredVertices).
 u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride) {
+  FlushIndexedPending(device);  // lp3-nx (2026-11-28, t41): a BeginIndexedVertices draw never ended is queued before the scratch is reused
   const u64 bytes = u64(vertex_count) * stride;
   if (!bytes || bytes > kVerticesScratchSize)
     return 0;
@@ -407,7 +600,7 @@ static void BeginTilingImpl(u32 device, u32 count, u32 rects_va, u32 color_va, u
     // after the clear.
     float viewport[6];
     for (u32 i = 0; i < 6; ++i)
-      viewport[i] = d.F(0x32E0 + i * 4);  // katamari-nx: 0x3170->0x3160 (lp3: 0x3160->0x32E0)
+      viewport[i] = d.F(d3d::kDeviceOffsetViewport + i * 4);  // dmc_devil-nx: d3d.h's (katamari-nx: 0x3170->0x3160)
     i32 scissor[4];
     for (u32 i = 0; i < 4; ++i)
       scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));
@@ -579,7 +772,7 @@ void D3DDevice_Present_hook(u32 device) {
   FlushDeferredVertices(device);
   float viewport[6];
   for (u32 i = 0; i < 6; ++i)
-    viewport[i] = d.F(0x32E0 + i * 4);  // katamari-nx: 0x3170->0x3160 (lp3: 0x3160->0x32E0)
+    viewport[i] = d.F(d3d::kDeviceOffsetViewport + i * 4);  // dmc_devil-nx: d3d.h's (katamari-nx: 0x3170->0x3160)
   i32 scissor[4];
   for (u32 i = 0; i < 4; ++i)
     scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));
@@ -614,11 +807,45 @@ void D3DDevice_SetPixelShader_hook(u32 device, u32 shader) {
 
 } // namespace
 
+// lp3-nx (2026-11-28, t41-begin-indexed-vertices.md): D3DDevice_EndIndexedVertices (state.cpp): the BeginIndexedVertices draw
+// this thread opened on 'device', its indices and vertices written, is queued.
+void renut::gpu::EndIndexedVerticesQueue(u32 device) {
+  if (t_indexed.device) [[unlikely]]
+    FlushIndexedPending(device);
+}
+
 BANJO_RENUT_HOOK(sub_823E2B38, D3DDevice_DrawVertices_hook);  // D3DDevice_DrawVertices  // katamari-nx: N&B sub_821FB880, signature 0.90 (next 0.77)  // lp3-nx: Katamari sub_824D9D08, D3DDevice_DrawVertices: r3 device, r4 primitive, r5 start, r6 count; 4 game callers
 BANJO_RENUT_HOOK(sub_823E2F50, D3DDevice_DrawIndexedVertices_hook);  // D3DDevice_DrawIndexedVertices  // katamari-nx: N&B sub_8263F358, signature 0.87 (next 0.78)  // lp3-nx: Katamari sub_824DA0F0, D3DDevice_DrawIndexedVertices: r4 primitive, r5 base vertex, r6 start index, r7 count; reads IndexBuffer +0x320C
 BANJO_RENUT_UNHOOKED_HOOK(sub_824DA9C0, D3DDevice_DrawIndexedTessellatedVertices_hook);  // D3DDevice_DrawIndexedTessellatedVertices  // katamari-nx: N&B sub_821FF958, signature 0.86 (next 0.65)  // lp3-nx: not hooked (D3DDevice_DrawIndexedTessellatedVertices: 823E33C8 is a candidate (prim tables, one caller); not confirmed)
 BANJO_RENUT_HOOK(sub_823E2500, D3DDevice_DrawVerticesUP_hook);  // D3DDevice_DrawVerticesUP  // katamari-nx: N&B sub_821FD698, D3DDevice_DrawVerticesUP: BeginVertices-style reserve, reads VerticesRingEnd +13428 (N&B +13444) and the flags +10940; sig 0.69/0.55  // lp3-nx: Katamari sub_824D9758, D3DDevice_DrawVerticesUP: 72 bytes (gap 0x48): BeginVertices 823E2040 then memcpy
-BANJO_RENUT_UNHOOKED_HOOK(sub_8263F2B8, D3DDevice_DrawIndexedVerticesUP_hook);  // D3DDevice_DrawIndexedVerticesUP  // katamari-nx: not hooked (D3DDevice_DrawIndexedVerticesUP: no counterpart found (sig 0.32))  // lp3-nx: not hooked (D3DDevice_DrawIndexedVerticesUP: 823E2A98 is a candidate (two memcpys after BeginIndexedVertices); stack arguments not checked)
+// lp3-nx (2026-11-25, docs/diag/gfx-images-t15.md): Lost Planet 3's D3DDevice_DrawIndexedVerticesUP is 823E2A98, called by
+// RHIDrawIndexedPrimitiveUP (sub_82C0F1B0, 123 callers). Scaleform draws every filled shape and image through it (menu
+// backdrop, logo, the button icons in the prompts); unhooked, the game's own code wrote those draws into the unread ring.
+BANJO_RENUT_HOOK_RAW(sub_823E2A98) {  // D3DDevice_DrawIndexedVerticesUP
+  static const bool on = REXCVAR_GET(lp3_renut_indexed_up);
+  if (!on) {
+    __imp__sub_823E2A98(ctx, base);
+    return;
+  }
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 4)
+    RGPU_INFO("[LP3 gfx] DrawIndexedVerticesUP drawn by Renut: primitive {} vertices {}+{} indices {} format {} stride {}",
+              ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r9.u32, LoadU32(ctx.r1.u32 + 0x54));
+  ::rex::ppc::HostToGuestFunction<D3DDevice_DrawIndexedVerticesUP_hook>(ctx, base);
+}
+// lp3-nx (2026-11-28, docs/diag/t41-begin-indexed-vertices.md): D3DDevice_BeginIndexedVertices is 823E2548, called by
+// sub_82C14D88 (UE3's RHI box / volume draws: the shadow-frustum occlusion queries, sub_82A42058) and by 823E2A98. Unhooked,
+// the packet went to the guest ring nobody reads and the query counted nothing (answered "no host draw", 1000, visible).
+// The draw is queued at its End (D3DDevice_EndIndexedVertices_hook, state.cpp: EndIndexedVerticesQueue).
+BANJO_RENUT_HOOK_RAW(sub_823E2548) {  // D3DDevice_BeginIndexedVertices
+  static const bool on = REXCVAR_GET(lp3_renut_begin_indexed_vertices);
+  if (!on || !BeginIndexedUsable(ctx.r3.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32,
+                                 LoadU32(ctx.r1.u32 + 0x54))) {
+    __imp__sub_823E2548(ctx, base);
+    return;
+  }
+  ::rex::ppc::HostToGuestFunction<D3DDevice_BeginIndexedVertices_hook>(ctx, base);
+}
 BANJO_RENUT_HOOK(sub_823E2040, D3DDevice_BeginVertices_hook);  // D3DDevice_BeginVertices  // katamari-nx: N&B sub_821FBD30, signature 0.87 (next 0.70)  // lp3-nx: Katamari sub_824D92B8, D3DDevice_BeginVertices: 1216 bytes (gap 0x4C0), VerticesRingEnd +0x3614, calls from the game and from DrawVerticesUP
 BANJO_RENUT_HOOK(sub_823E0520, D3DDevice_ClearF_hook);  // D3DDevice_ClearF  // katamari-nx: N&B sub_8224F110, D3DDevice_ClearF: sig 0.71/0.40; reads the targets +12432.. and tiling surfaces +12720.. as N&B +12448 / +12736  // lp3-nx: Katamari sub_824F3248, D3DDevice_ClearF: r3 device, r4 flags, r5 rect, r6 colour pointer, f1 Z, r8 stencil; its full-surface rect from the bound target; calls the clear core 823DFDE0
 BANJO_RENUT_HOOK(sub_823E0460, D3DDevice_Clear_hook);  // D3DDevice_Clear  // katamari-nx: N&B sub_8224F238, signature 0.84 (next 0.36)  // lp3-nx: Katamari sub_824F3370, D3DDevice_Clear: r3 device, r4 count, r5 rects, r6 flags, r7 colour, f1 Z, r9 stencil (Z takes r8's slot); loops over the rects calling ClearF 823E0520; 4 game callers

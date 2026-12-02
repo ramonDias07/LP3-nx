@@ -305,6 +305,7 @@
 "0x823DC870" = {}  # D3DDevice_CreateVertexDeclaration
 "0x823DCA18" = {}  # D3DDevice_GetDeviceCaps
 "0x823DCA30" = {}  # D3DDevice_GetDisplayMode
+"0x823DCEC8" = {}  # D3DQuery_Issue
 "0x823DD178" = {}  # D3DQuery_GetData
 "0x823E0460" = {}  # D3DDevice_Clear
 "0x823E0520" = {}  # D3DDevice_ClearF
@@ -314,6 +315,7 @@
 "0x823E2040" = {}  # D3DDevice_BeginVertices
 "0x823E2500" = {}  # D3DDevice_DrawVerticesUP
 "0x823E2A88" = {}  # D3DDevice_EndIndexedVertices
+"0x823E2A98" = {}  # D3DDevice_DrawIndexedVerticesUP
 "0x823E2B38" = {}  # D3DDevice_DrawVertices
 "0x823E2F50" = {}  # D3DDevice_DrawIndexedVertices
 "0x823E3FA0" = {}  # D3DDevice_Resolve

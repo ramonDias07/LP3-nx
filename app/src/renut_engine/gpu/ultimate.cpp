@@ -162,6 +162,36 @@ REXCVAR_DEFINE_BOOL(halo3_renut_loop_constants, true, "Banjo/Enhancements",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // rr6-nx (2026-11-03, 45bbd0e09c) and vivapinata-nx (f346dd4963), for every vertex shader here.
+// ilomilo-nx (2026-11-25): the host geometry shaders without the clip distance where the vertex shader writes none.
+REXCVAR_DEFINE_BOOL(ilomilo_renut_gs_no_clip, true, "Banjo/Enhancements",
+                    "From ilomilo-nx: rectangle lists and point sprites drawn by a draw whose vertex shader writes no "
+                    "clip distance (sasrt_gpu_clip_spec: no user clip plane set) go through geometry shaders that write "
+                    "none either (rectangle_list_noclip_gs, point_sprite_noclip_gs). The usual ones passed the vertex "
+                    "shader's unwritten output on as their clip distance: the console's clip slot is off for those "
+                    "draws (plume_deko3d noUserClip) and ignores it, but Ryujinx clips with what the last stage writes "
+                    "and cut ilomilo's depth-of-field rectangles into wedges (the tiles' clear colours in the picture). "
+                    "Same pixels on the console, fewer outputs a vertex. Off: the usual geometry shaders for every draw")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// ilomilo-nx (2026-11-25; renut-ultimate port 289): PA_CL_CLIP_CNTL's clip_disable honoured (render/draw.cpp
+// MakeKey, render/pipeline.cpp), and depth clamping for rectangle lists. Both tried for ilomilo's wedges in Ryujinx
+// (port 284 was the cause); neither changed its picture. Off: every draw clipped, as before.
+REXCVAR_DEFINE_BOOL(ilomilo_renut_clip_disable, false, "Banjo/Enhancements",
+                    "From ilomilo-nx: a draw whose PA_CL_CLIP_CNTL has clip_disable (bit 16) set is not clipped at the "
+                    "near and far planes: its depth is clamped instead, as the Xenos does not clip it. Off (the "
+                    "default): every draw clipped, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(ilomilo_renut_rect_depth_clamp, false, "Banjo/Enhancements",
+                    "From ilomilo-nx: rectangle lists (the Xenos' screen-space rectangles) clamp depth instead of being "
+                    "clipped at the near and far planes; a rectangle inside the depth range gives the same pixels "
+                    "either way. Off (the default): clipped as every other draw")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// blur-nx 1.0.2 (2026-11-26, GitHub issue #9; renut-ultimate port 329): the XMA frame cache under the memory governor.
+REXCVAR_DEFINE_BOOL(blur_xma_cache_governor, true, "Banjo/Enhancements",
+                    "From blur-nx: while the memory governor (sasrt_memory_governor) sees memory low, the XMA frame "
+                    "cache (banjo_xma_frame_cache_mb) is held at half its size and evicted down to it at once, a quarter "
+                    "while critical, and whole again with twice the low marks free (Blur's 384 MB cache filled the heap "
+                    "the GPU region needed over a session of races). Off: the cvar's size always, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(rr6_user_clip_plane, true, "Banjo/Enhancements",
                     "From rr6-nx and vivapinata-nx: the game's user clip plane 0 (SetClipPlane, PA_CL_CLIP_CNTL bit 0) reaches the "
                     "vertex shaders, as the GPU clips with it (Ridge Racer 6's car reflections, Viva Pinata's water). Every vertex "
@@ -385,6 +415,20 @@ REXCVAR_DEFINE_BOOL(dishonored_renut_clamp_7e3, true, "Banjo/Enhancements",
                     "highlights far above the range (a washed-out frame). Needs the shader package with the clamp7e3 pass "
                     "(constant 990). Blending past the range is not clamped. Off: the output as the shader computes it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// dmc_devil-nx (517b4928, DMC-11, "Lilith DOF blowout"; its notes: banjoTrim "clamped alpha to 0..1 even on wide-alpha
+// float/HDR EDRAM formats 5 and 7 (color_exp_bias != 0)"). A colour target of RB_COLOR_INFO format 16_16_16_16 (5) or
+// 16_16_16_16_FLOAT (7) holds an alpha wider than 0..1, which the GPU scales by the exponent bias like the colour; the
+// shader's saturate (banjoTrim, shader_common.h) cut UE3's half-resolution depth-of-field weights (biased, divided back
+// by the resolve) to 1. render/draw.cpp SasrtSpecWordsOf: sasrt_words[7] bits 24-27 for such written targets;
+// render/pipeline.cpp: constant 927 bits 4-7; banjoTrim leaves those targets' alpha unclamped only in a GLSL package made
+// with DMC_TARGET_WIDE_ALPHA=1 in the translator's environment (XenosRecomp). deko3d only. A picture change: off.
+REXCVAR_DEFINE_BOOL(dmc_renut_target_wide_alpha, false, "Banjo/Renut",
+                    "From dmc_devil-nx: a pixel shader drawing into a 16_16_16_16 or 16_16_16_16_FLOAT target with a "
+                    "colour exponent bias keeps its biased alpha unclamped (the console stores it in the target's wide "
+                    "alpha) instead of saturating it to 1. Needs the GLSL package made with DMC_TARGET_WIDE_ALPHA=1 and "
+                    "blur_renut_target_bias_rgb. New pipeline variants (rebuild the DKSH cache). false: as before. "
+                    "Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace banjo::renut_gpu {
 int Deko3DUserClipEnable() { return REXCVAR_GET(banjo_deko3d_user_clip_enable); }
@@ -474,6 +518,22 @@ bool LoopConstantsOn() {
 }
 bool UserClipPlaneOn() {
   static const bool on = REXCVAR_GET(rr6_user_clip_plane);
+  return on;
+}
+bool XmaCacheGovernorOn() {
+  static const bool on = REXCVAR_GET(blur_xma_cache_governor);
+  return on;
+}
+bool IlomiloClipDisableOn() {
+  static const bool on = REXCVAR_GET(ilomilo_renut_clip_disable);
+  return on;
+}
+bool IlomiloRectDepthClampOn() {
+  static const bool on = REXCVAR_GET(ilomilo_renut_rect_depth_clamp);
+  return on;
+}
+bool IlomiloGsNoClipOn() {
+  static const bool on = REXCVAR_GET(ilomilo_renut_gs_no_clip);
   return on;
 }
 bool TextureSignsOn() {
@@ -593,6 +653,10 @@ bool VertexReadableCheckOn() {
 }
 bool Clamp7e3On() {
   static const bool on = REXCVAR_GET(dishonored_renut_clamp_7e3);
+  return on;
+}
+bool DmcWideAlphaOn() {  // dmc_devil-nx: only with the bias on the colour too (constant 927 is pushed only then)
+  static const bool on = REXCVAR_GET(dmc_renut_target_wide_alpha) && TargetBiasRgbOn();
   return on;
 }
 }  // namespace banjo::renut_gpu

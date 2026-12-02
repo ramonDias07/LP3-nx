@@ -22,6 +22,8 @@
 #include "profiler/profiler_overlay.h"
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (+ and -, F8; the base had A+B+X+Y+L+R)
 #include "lp3_diag.h"   // lp3-nx (2026-11-24): [LP3 ...] log lines and the L3 + R3 capture (lp3_diag/)
+#include "lp3_overlay.h"  // lp3-nx (2026-11-28): the FPS counter and the bench's progress, in a corner
+#include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
 #include "me/me_native_system.h"
 // banjo-nx (2026-10-16): Renut's Direct3D-level renderer, the boot choice banjo_renderer = "renut"
 // (app/src/renut_engine/gpu, tools/renut_gpu_import.py, docs/renut-renderer-port.md).
@@ -49,10 +51,20 @@ void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur
 #include <string>
 
 REXCVAR_DECLARE(bool, banjo_show_fps);  // banjo-nx (2026-10-21): profiler/profiler.cpp
+// S4ep2-XBLA-nx (s4ep2_frame_capture, s4ep2_capture_combo): the frame captures' request (render/draw.cpp) and the
+// Switch input driver's L3 + R3 hook (sdk/src/input/switch/switch_input_driver.cpp).
+namespace renut::gpu {
+void S4CaptureRequest(int delay_ms, const char *why);
+}
+#if REX_PLATFORM_SWITCH
+extern void (*rex_switch_capture_combo)();
+#endif
 
 REXCVAR_DECLARE(bool, banjo_mesa_disk_cache_off);
 REXCVAR_DECLARE(bool, masseffect_nvk_cache_per_stage);
 REXCVAR_DECLARE(bool, banjo_gpu_boost);
+REXCVAR_DECLARE(bool, lp3_factory_boost);  // lp3-nx (2026-11-29, t49): lp3_bench_impl.h
+REXCVAR_DECLARE(bool, lp3_factory_ram1600);  // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): BOOST WITH RAM 1600
 #if BANJO_RENUT_RENDERER
 REXCVAR_DECLARE(bool, banjo_renut_linked_stages);  // renut_engine/gpu/banjo_renut_tuning.cpp
 #endif
@@ -60,6 +72,7 @@ REXCVAR_DECLARE(bool, banjo_gpu_zcull_greater);
 #if REX_PLATFORM_SWITCH
 extern "C" {
 void RexSwitchApmRequestGpuMhz(int mhz);  // sdk/src/ui/switch_apm.cpp
+void RexSwitchApmAllowRam1600(int allow);
 void RexSwitchApmApply(void);
 }
 #endif
@@ -127,9 +140,21 @@ public:
         fpsManager.GetCreateCounter("Shown");  // port 196 (S4ep1-nx's): made here, before the display thread ticks it
         drawer->AddDialog(fps_dialog_.get());
         drawer->AddDialog(new RenuLogOverlayDialog(drawer));
+#if REX_PLATFORM_SWITCH
+        // S4ep2-XBLA-nx (s4ep2_capture_combo): L3 + R3 asks for a frame capture (nothing without s4ep2_frame_capture).
+        if (REXCVAR_QUERY(bool, s4ep2_capture_combo) && REXCVAR_QUERY(bool, s4ep2_frame_capture))
+          rex_switch_capture_combo = [] { renut::gpu::S4CaptureRequest(0, "button (L3 + R3)"); };
+#endif
         // CPU/GPU profiler window ported from UnleashedRecomp (F5 / banjo_show_profiler).
         profiler_dialog_ = std::make_unique<ProfilerOverlayDialog>(drawer);
         drawer->AddDialog(profiler_dialog_.get());
+        // lp3-nx (2026-11-28): the corner overlay (lp3_show_fps, the bench's progress). Hidden while the game menu is
+        // up; its constructor attaches it (WantsFrame keeps it free while there is nothing to show).
+        lp3_overlay_ = std::make_unique<lp3::overlay::OverlayDialog>(
+            drawer, [this] { return game_menu_ && game_menu_->WantsFrame(); });
+        // S4ep2-XBLA-nx (2026-11-19): the shaders prepared before the game (s4ep2_prepare_shaders_list); no frame asked
+        // for unless that runs (Switch builds only).
+        RegisterShaderPrepScreen(drawer);
         // blur-nx (2026-11-18, the user's request): the game menu. Attached for good (its constructor adds it), it
         // asks for no ImGui frame while closed (WantsFrame), so the drawer builds none for it then.
         game_menu_ = std::make_unique<blur::GameMenuDialog>(drawer, config_path(), [this] { return runtime(); },
@@ -183,7 +208,13 @@ public:
         }
         // banjo_gpu_boost (from sa2-nx): the official handheld GPU profile; switch_apm.cpp logs what it did on stderr
         // (rex_stderr.log) and requests nothing when docked.
-        if (banjo::EnhancementActive(banjo::EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_boost))) {
+        // lp3-nx (2026-11-29, t49): lp3_factory_boost (default on) can turn it off.
+        // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d): the menu's OFFICIAL GPU BOOST / BOOST WITH RAM 1600 rows; RAM 1600
+        // allowed = the official GPU 460 + RAM 1600 is tried first. After the boot both rows apply live every 30 frames
+        // (lp3_bench_impl.h ProbeFactory, XMOW's gpu_boost::Sondear).
+        if (banjo::EnhancementActive(banjo::EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_boost)) &&
+            REXCVAR_GET(lp3_factory_boost)) {
+            RexSwitchApmAllowRam1600(REXCVAR_GET(lp3_factory_ram1600) ? 1 : 0);
             RexSwitchApmRequestGpuMhz(460);
             RexSwitchApmApply();
         }
@@ -303,7 +334,22 @@ public:
     }
 
     void OnShutdown() override {
+        lp3::clock::Shutdown();  // lp3-nx (2026-11-29, t49): the base clocks back
         lp3::diag::Stop();
+        // Port 269 (2026-11-24, the Peggle 2 session's finding): the app's own dialogs go first, while the SDK's
+        // ImGuiDrawer still exists. ReXApp::OnDestroy frees the drawer right after OnShutdown, and these members
+        // were destroyed only later, in the app's destructor: each ImGuiDialog destructor calls the freed drawer's
+        // RemoveDialog, and Peggle 1's normal quit (the game ending its title) faulted at 0x0 in
+        // ImGui::IsAnyMouseDown (~GameMenuDialog -> ~ImGuiDialog -> ImGuiDrawer::ClearInput). The game menu first, as
+        // Peggle's fix; the overlays the same way. OnDestroy runs this on the UI thread, where the overlay pump records
+        // them (app_integration.cpp); port 159's close path runs it on a worker while the UI thread waits for it.
+        game_menu_.reset();
+        lp3_overlay_.reset();  // lp3-nx: the same reason as the overlays below
+        profiler_dialog_.reset();
+        fps_dialog_.reset();
+#if !REX_PLATFORM_SWITCH
+        mnk_dialog_.reset();
+#endif
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();
 #endif
@@ -380,4 +426,5 @@ private:
     std::unique_ptr<FpsOverlayDialog> fps_dialog_;
     std::unique_ptr<ProfilerOverlayDialog> profiler_dialog_;
     std::unique_ptr<blur::GameMenuDialog> game_menu_;  // blur-nx (2026-11-18)
+    std::unique_ptr<lp3::overlay::OverlayDialog> lp3_overlay_;  // lp3-nx (2026-11-28)
 };

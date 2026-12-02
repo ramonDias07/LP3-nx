@@ -121,7 +121,7 @@
 82237FE8  -  D3DDevice_BeginExport
 82237D80  -  D3DDevice_EndExport
 824DA9C0  -  D3DDevice_DrawIndexedTessellatedVertices: 823E33C8 is a candidate (prim tables, one caller); not confirmed
-8263F2B8  -  D3DDevice_DrawIndexedVerticesUP: 823E2A98 is a candidate (two memcpys after BeginIndexedVertices); stack arguments not checked
+8263F2B8  823E2A98  D3DDevice_DrawIndexedVerticesUP: r3 device, r4 primitive, r5 min vertex, r6 vertices, r7 indices, r8 index data, r9 format, r10 vertex data, stride at r1+0x54 (docs/diag/gfx-images-t15.md)
 8225D1D0  -  D3DDevice_BlockOnFence: 823DA9E8 calls the hooked CDevice::BlockOnFence; left to the guest
 82636F10  -  D3DDevice_GetDepthStencilSurface: read by the guest
 82636ED0  -  D3DDevice_GetRenderTarget: read by the guest
@@ -147,3 +147,4 @@
 824F0150  -  EndTiling (raw)
 821E17C0  -  EndTiling
 82246798  -  BeginTiling
+# lp3-nx (2026-11-26): hooks with no line in the base's list (written by hand in d3d/hooks/state.cpp): 823DD178 D3DQuery_GetData (RENUT_D3DQUERY_GETDATA_HOOK); 823DCEC8 D3DQuery_Issue: r3 query (its device at +0, type 9 = occlusion at +4), r4 flags (D3DISSUE_BEGIN 2 tested first, D3DISSUE_END 1), tail-called by 82C0EFF0 (begin) and 82C0F000 (end); create 823DCB80 and release 823DCC68 are left to the guest (docs/diag/glow-silhouette-t16.md)

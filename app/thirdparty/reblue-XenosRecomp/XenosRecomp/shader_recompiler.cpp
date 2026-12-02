@@ -3,6 +3,7 @@
 #ifdef RENUT_RECOMP
 #include "banjo_pred_select.h"  // banjo-nx: predicated blocks without a branch
 #include "banjo_bool_spec.h"    // banjo-nx: bool constants as specialization constants
+#include <cstdlib>  // asura-nx: std::getenv (ASURA_LOG_RSQ_ABS)
 #include <set>
 #endif
 
@@ -143,6 +144,14 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
 #endif
 };
 
+// renut-ultimate (ssasr-nx's do-while structuring): RENUT_RECOMP_DO_WHILE=0 in the environment, every backward
+// conditional jump a switch(pc) state machine, as before.
+static bool DoWhileOn()
+{
+    static const bool on = [] { const char* v = std::getenv("RENUT_RECOMP_DO_WHILE"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
 {
     { DeclUsage::TexCoord, 0 },
@@ -175,6 +184,12 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
     { DeclUsage::Fog, 0 },
     // halo3-nx (tools/halo3_shader_usages.py): 2 vertex shaders and 1 pixel shader pass a vector through POSITION2.
     { DeclUsage::Position, 2 },
+    // ssasr-nx (2026-11-25): Sonic & SEGA All-Stars Racing's shaders pass a vector through POSITION1 (286 pixel shaders read
+    // iPosition1, 22 vertex shaders write oPosition1: the first PC build's DXC errors). Last, so every interpolator before
+    // it keeps its location.
+#ifdef RENUT_INTERPOLATOR_POSITION1  // renut-ultimate: opt-in (every shader declares every interpolator)
+    { DeclUsage::Position, 1 },
+#endif
 #endif
 };
 
@@ -800,6 +815,33 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 }
 
+// asura-nx (v1.0.0): scalar LOG / LOGC and RSQ / RSQC of |x| ("avoid NaN on negative log2/inversesqrt inputs", "matching
+// D3D9 LOG/RSQ"; not checked against the Xenos). Off unless ASURA_LOG_RSQ_ABS=1 in the translator's environment: every
+// shader's text as before.
+static bool AsuraLogRsqAbs() {
+    static const bool on = [] {
+        const char* v = std::getenv("ASURA_LOG_RSQ_ABS");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
+// dmc_devil-nx (517b4928, DMC-11: "XenosRecomp omitted AluVectorOpcode::KillEq, KillGt, KillGe, KillNe, and Dst from the
+// 4-lane mask = 0b1111; path ... breaking decal/blood pixel kills during combat"). The Xenos' vector kills compare all
+// four components (kill if any src0.c op src1.c), whatever the write mask; the translator took the operands' lanes from
+// the write mask, so a kill that writes nothing (mask 0) compared only x. DST (1, src0.y * src1.y, src0.z, src1.w) needs
+// whole operands too; its result is then swizzled to the written lanes (the port assigned the whole vector, which takes
+// the wrong lanes for a mask like .yw). Off unless DMC_RECOMP_KILL_LANES=1 in the translator's environment: every
+// shader's text as before. On, only shaders with such a kill or DST change (their GLSL, hence their DKSH keys: the
+// variants are compiled again or come from a cache built from the new package).
+static bool DmcKillAllLanes() {
+    static const bool on = [] {
+        const char* v = std::getenv("DMC_RECOMP_KILL_LANES");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
 #ifdef RENUT_RECOMP
@@ -1070,31 +1112,39 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             return result;
         };
 
+    // dmc_devil-nx (DMC_RECOMP_KILL_LANES, DmcKillAllLanes above): a vector kill's operands with all four lanes. Off:
+    // killLanes 0, op()'s own default, so the operands follow the write mask as before.
+#ifdef RENUT_RECOMP
+    const uint32_t killLanes = DmcKillAllLanes() ? 0b1111u : 0u;
+#define DMC_KILL_OP(operand) op(operand, killLanes)
+#else
+#define DMC_KILL_OP(operand) op(operand)
+#endif
     switch (instr.vectorOpcode)
     {
     case AluVectorOpcode::KillEq:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;  // banjo-nx (banjo_gpu_depth_only): the four vector kills
         indent();
         // banjo-nx: select(), not ?: (HLSL 2021 short-circuits ?:, DXC writes a branch NAK keeps); same values.
-        println("clip(select(any({} == {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} == {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillGt:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} > {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} > {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillGe:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} >= {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} >= {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     
     case AluVectorOpcode::KillNe:
         shaderFlags |= SHADER_FLAG_PIXEL_KILL;
         indent();
-        println("clip(select(any({} != {}), -1.0, 1.0));", op(VECTOR_0), op(VECTOR_1));
+        println("clip(select(any({} != {}), -1.0, 1.0));", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
         break;
     }
 
@@ -1424,22 +1474,37 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluVectorOpcode::KillEq:
-            print("any({} == {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} == {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillGt:
-            print("any({} > {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} > {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillGe:
-            print("any({} >= {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} >= {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::KillNe:
-            print("any({} != {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} != {})", DMC_KILL_OP(VECTOR_0), DMC_KILL_OP(VECTOR_1));
             break;
 
         case AluVectorOpcode::Dst:
+#ifdef RENUT_RECOMP
+            // dmc_devil-nx (DMC_RECOMP_KILL_LANES): whole operands, the result's written lanes taken by name (a write
+            // mask of all four is the base's text as it is).
+            if (DmcKillAllLanes() && vectorWriteMask != 0b1111)
+            {
+                std::string lanes;
+                for (size_t i = 0; i < 4; i++)
+                {
+                    if ((vectorWriteMask >> i) & 0x1)
+                        lanes += SWIZZLES[i];
+                }
+                print("dst({}, {}).{}", op(VECTOR_0, 0b1111), op(VECTOR_1, 0b1111), lanes);
+                break;
+            }
+#endif
             print("dst({}, {})", op(VECTOR_0), op(VECTOR_1));
             break;
         }
@@ -1582,7 +1647,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
         case AluScalarOpcode::Logc:
         case AluScalarOpcode::Log:
-            print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            if (AsuraLogRsqAbs())  // asura-nx
+                print("clamp(log2(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            else
+                print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
     #ifdef RENUT_RECOMP
@@ -1608,7 +1676,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluScalarOpcode::Rsqf:
     #endif
         case AluScalarOpcode::Rsq:
-            print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            if (AsuraLogRsqAbs())  // asura-nx
+                print("clamp(rsqrt(abs({})), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            else
+                print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Subs:
@@ -1833,6 +1904,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += "}\n";
     }
 }
+#undef DMC_KILL_OP  // dmc_devil-nx: recompile(const AluInstruction&)'s alone
 
 #ifdef RENUT_RECOMP
 // N&B constants. Most of its shaders carry no constant table, so float constants are read by
@@ -1948,6 +2020,17 @@ void ShaderRecompiler::recompileConstants(const uint8_t* shaderData)
 }
 #endif
 
+// dmc_devil-nx (DMC-11, dmc_renut_target_wide_alpha): DMC_TARGET_WIDE_ALPHA=1 in the translator's environment defines
+// it ahead of shader_common.h in every shader, whose banjoTrim then leaves the alpha of constant 927's bits 4-7 targets
+// unclamped. Unset: every shader's text as before.
+static bool DmcTargetWideAlpha() {
+    static const bool on = [] {
+        const char* v = std::getenv("DMC_TARGET_WIDE_ALPHA");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
 void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_view& include)
 {
 #ifdef RENUT_RECOMP
@@ -1962,6 +2045,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     assert(shaderContainer->constantTableOffset != NULL);
 #endif
 
+    if (DmcTargetWideAlpha())
+        out += "#define DMC_TARGET_WIDE_ALPHA 1\n";  // dmc_devil-nx: shader_common.h's banjoTrim
     out += include;
     out += '\n';
 
@@ -2681,7 +2766,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
 #ifdef RENUT_RECOMP
     // Per-instruction control flow summary for the structurizer below.
-    enum class CfKind : uint8_t { None, Cond, Uncond, LoopStart, LoopEnd };
+    // ssasr-nx (2026-11-25): BackCond, a conditional jump to an earlier instruction (a do-while's back edge).
+    enum class CfKind : uint8_t { None, Cond, Uncond, LoopStart, LoopEnd, BackCond };
     struct CfSummary
     {
         CfKind kind = CfKind::None;
@@ -2690,6 +2776,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     std::vector<CfSummary> cfSummaries;
     std::vector<uint32_t> loopStarts;
     std::unordered_map<uint32_t, uint32_t> loopEndFor;
+    // ssasr-nx (2026-11-25): a do-while's head (the back edge's target) -> its back edge.
+    std::unordered_map<uint32_t, uint32_t> doWhileEndFor;
     uint32_t cfIndex = 0;
 
     while (instrAddress < instrSize)
@@ -2740,6 +2828,22 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             case ControlFlowOpcode::CondJmp:
             {
+                // ssasr-nx (2026-11-25): a conditional jump back to an earlier instruction closes a do-while loop
+                // [target, this jump] (the compiler's lowering of a loop the Xenos loop instructions do not
+                // carry). Sonic & SEGA All-Stars Racing has 12 pixel shaders with two such loops each; as switch(pc)
+                // state machines their SPIR-V copies thousands of phi values per iteration and uam (deko3d) did not
+                // finish compiling them in 30 minutes (5-13 GB each). One back edge per head; anything else still
+                // falls back to the state machine.
+                if (DoWhileOn() && !cfInstr.condJmp.isUnconditional && cfInstr.condJmp.address <= cfIndex)
+                {
+                    const uint32_t head = uint32_t(cfInstr.condJmp.address);
+                    if (doWhileEndFor.count(head) != 0)
+                        simpleControlFlow = false;
+                    else
+                        doWhileEndFor[head] = cfIndex;
+                    cfSummaries.push_back({ CfKind::BackCond, head });
+                    break;
+                }
                 if (cfInstr.condJmp.direction || cfInstr.condJmp.address <= cfIndex)
                     simpleControlFlow = false;
 
@@ -2783,12 +2887,31 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         if (cfSummaries.size() > instrCount)
             cfSummaries.resize(instrCount);
 
+        // ssasr-nx (2026-11-25): do-while heads whose body is being structured (the recursion meets the head again).
+        std::unordered_set<uint32_t> doWhileOpen;
         std::function<bool(uint32_t, uint32_t, uint32_t)> structure =
             [&](uint32_t lo, uint32_t hi, uint32_t cont) -> bool
         {
             uint32_t i = lo;
             while (i < hi)
             {
+                // ssasr-nx (2026-11-25): a do-while [i, e]: its body [i, e) is a region whose continuation is the back
+                // edge e (a jump to e is the loop's "continue"; one past it would leave the loop: rejected), and the
+                // whole loop must lie inside this region.
+                auto doWhile = doWhileEndFor.find(i);
+                if (doWhile != doWhileEndFor.end() && doWhileOpen.count(i) == 0)
+                {
+                    const uint32_t e = doWhile->second;
+                    if (e >= hi)
+                        return false;
+                    doWhileOpen.insert(i);
+                    doLabels.insert(i);
+                    doWhileEnds.insert(e);
+                    if (!structure(i, e, e))
+                        return false;
+                    i = e + 1;
+                    continue;
+                }
                 const CfSummary& summary = cfSummaries[i];
                 switch (summary.kind)
                 {
@@ -2866,6 +2989,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 case CfKind::LoopEnd:
                     return false; // reached without its LoopStart
 
+                case CfKind::BackCond:
+                    return false; // ssasr-nx: a back edge reached outside its do-while (misnested)
+
                 default:
                     ++i;
                     break;
@@ -2881,6 +3007,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     {
         ifEndLabels.clear();
         elseLabels.clear();
+        doLabels.clear();
+        doWhileEnds.clear();
     }
 #else
     while (instrAddress < instrSize)
@@ -2987,6 +3115,15 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += "}\n";
                     indent();
                     out += "else\n";
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                }
+                // ssasr-nx (2026-11-25): a do-while opens at its head, after the regions closing there.
+                if (doLabels.count(pc) != 0)
+                {
+                    indent();
+                    out += "do\n";
                     indent();
                     out += "{\n";
                     ++indentation;
@@ -3142,6 +3279,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                         out += "\t\t\tcontinue;\n";
                     }
                 }
+            #ifdef RENUT_RECOMP
+                // ssasr-nx (2026-11-25): a do-while's back edge (pc was advanced past this instruction): the loop
+                // repeats while the jump would be taken, the state machine's own condition (no inversion).
+                else if (simpleControlFlow && doWhileEnds.count(pc - 1) != 0)
+                {
+                    --indentation;
+                    indent();
+                    if (cfInstr.condJmp.isPredicated)
+                    {
+                        println("}} while ({}p0);", cfInstr.condJmp.condition ? "" : "!");
+                    }
+                    else
+                    {
+                        const bool jumpIfSet = cfInstr.condJmp.condition;
+                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
+                        if (findResult != boolConstants.end())
+                            println("}} while ({}{});", jumpIfSet ? "" : "!", findResult->second);
+                        else
+                            println("}} while ({}BOOL_BIT({}));", jumpIfSet ? "" : "!", uint32_t(cfInstr.condJmp.boolAddress));
+                    }
+                }
+            #endif
                 else
                 {
                     indent();

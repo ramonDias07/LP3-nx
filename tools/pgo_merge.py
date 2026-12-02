@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 
-TOOL = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-gcov-tool.exe'
+TOOL = os.path.join(os.environ.get('DEVKITPRO_WIN', 'G:/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/usogeral/devkitpro'), 'devkitA64/bin/aarch64-none-elf-gcov-tool.exe')  # lp3-nx: devkitPro in usogeral, nothing on C:
 
 
 def main():
