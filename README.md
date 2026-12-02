@@ -6,7 +6,7 @@ versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx
 
 > [!NOTE]
 > **Versão 0.1 lançada: [baixar a release v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1).** NRO pronto +
-> instalador para Windows que gera os dados e os shaders a partir do seu disco. É uma primeira versão (acesso antecipado):
+> instalador para Windows que gera os dados e os shaders a partir do seu disco. É uma primeira versão:
 > as missões iniciais foram jogadas do começo até a área da caverna do Diaz; as missões seguintes ainda não foram testadas.
 
 [Download v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
@@ -120,8 +120,8 @@ Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
 the reNut Direct3D-level renderer on deko3d).
 
-**Version 0.1 is out: [download the v0.1 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1).** It is an
-early-access release. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
+**Version 0.1 is out: [download the v0.1 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1).** It is the
+first release. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
 
 **Install:** copy the `switch` folder from `lp3-nx-v0.1.zip` to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
 8 GB RAM), run `portsetup.exe` from `lp3-nx-installer-v0.1.zip` with your own Xbox 360 disc dump (no title update). It
