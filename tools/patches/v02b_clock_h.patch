@@ -1,0 +1,6 @@
+<<<<
+void Release();   // focus lost (HOME): the base rates back; the worker goes on and may boost again later
+====
+void Release();   // focus lost (HOME): the base rates back; the worker sets nothing until Resume
+void Resume();    // focus back
+>>>>

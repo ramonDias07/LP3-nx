@@ -10,10 +10,12 @@ readback_memexport = false
 readback_memexport_fast = false
 disable_msaa = false
 banjo_shader_misses = ""
+# lp3-nx (2026-12-03, v0.2): release values: log off, stall watchdog off (set log_level = "info" in lp3.toml for a bug
+# report). The note of 2026-11-24 below is the development build's.
 # lp3-nx (2026-11-24): while the port is in development the log is ON in the NRO (info level, written through the log
 # writer thread) with no lp3.toml needed: logs/lp3_NNN.log, with the [LP3 ...] lines (src/lp3_diag.h). A release build
 # sets log_level = "off" and log_file_writer = false again (the base's values).
-log_level = "info"
+log_level = "off"
 log_file_writer = true
 # The port menu model's chord for the quick menu: + and - together (L + R + Right is the advanced settings, L3 + R3 the
 # diagnostic capture; those two are fixed in the SDK's input driver).
@@ -24,7 +26,7 @@ banjo_show_fps = false
 # lp3-nx (2026-11-24, test 5): while the port is in development the stall watchdog is ON: 10 s without a game frame writes
 # every thread's state and the guest waits (what each blocked thread waits on, for how long) to logs/rex/banjo_profiler.log.
 # A release build sets it back to 0.
-banjo_stall_watch_seconds = 10
+banjo_stall_watch_seconds = 0
 switch_profile_stacks = false
 banjo_cpu_profiler = false
 banjo_cpu_enhancements = true
@@ -218,3 +220,6 @@ banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
 banjo_xma_frame_cache = false
+# lp3-nx (2026-12-03, v0.2 review): Nuts & Bolts' tile-twin merge is unused by Lost Planet 3 (logs-t63: 0 twin lines,
+# one drawing thread) and its hook costs a TLS read, an indirect call and an atomic load on every ring push.
+banjo_renut_tile_twin_merge = false

@@ -5,22 +5,23 @@ o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um renderizad
 versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Versão 0.1 lançada: [baixar a release v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1).** NRO pronto +
-> instalador para Windows que gera os dados e os shaders a partir do seu disco. É uma primeira versão:
+> **Versão 0.2 lançada: [baixar a release v0.2](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.2).** NRO pronto +
+> instalador para Windows que gera os dados e os shaders a partir do seu disco. Quem já tem a v0.1 só troca o
+> `lp3-nx.nro`. Testado até aqui:
 > as missões iniciais foram jogadas do começo até a área da caverna do Diaz; as missões seguintes ainda não foram testadas.
 
-[Download v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
+[Download v0.2](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.2) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
 
 ## Instalação
 
-A [release v0.1](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1) tem dois arquivos:
+A [release v0.2](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.2) tem dois arquivos:
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `lp3-nx-v0.1.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e LEIA-ME. |
-| `lp3-nx-installer-v0.1.zip` | Instalador para Windows (`portsetup.exe`). Não precisa de Python nem de compilar. |
+| `lp3-nx-v0.2.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e LEIA-ME. |
+| `lp3-nx-installer-v0.1.zip` | Instalador para Windows (`portsetup.exe`), o mesmo da v0.1. Não precisa de Python nem de compilar. |
 
-1. Copie a pasta `switch` do `lp3-nx-v0.1.zip` para a raiz do cartão SD.
+1. Copie a pasta `switch` do `lp3-nx-v0.2.zip` para a raiz do cartão SD.
 2. No PC (Windows 10/11 x64, ~25 GB livres, 8 GB de RAM), rode o `portsetup.exe` com o seu próprio dump do disco de Xbox
    360 (sem title update). Ele gera os arquivos do jogo e os caches de shaders (`shaders_all.pak`, `deko3d_shaders.bin`).
    Leva cerca de 3 a 4 horas. Os passos estão no `README.txt` do instalador.
@@ -38,7 +39,7 @@ os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
 
 ## Estado do port
 
-| Área | Estado (v0.1) |
+| Área | Estado (v0.2) |
 | --- | --- |
 | Progresso | Missões iniciais (local do acidente, primeiras missões da base e dos postos) até a área da caverna do Diaz. As missões seguintes ainda não foram testadas. |
 | Desempenho | No modo portátil, com o `lp3.toml` da release (limite de 30 FPS): gameplay quase sempre a 30 FPS, com quedas para ~27 em cenas com muitas explosões e luzes. Os menus podem ficar um pouco abaixo de 30. O modo dock ainda não foi bem testado. Não precisa de overclock: quando o jogo fica pesado, o port sobe por pouco tempo a CPU (1785 MHz) e a GPU (614 MHz) e depois volta ao clock que estava em uso. Os valores do boost podem ser mudados no menu do port. |
@@ -120,10 +121,10 @@ Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
 the reNut Direct3D-level renderer on deko3d).
 
-**Version 0.1 is out: [download the v0.1 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.1).** It is the
-first release. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
+**Version 0.2 is out: [download the v0.2 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.2).** If you have
+v0.1, just replace `lp3-nx.nro`. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
 
-**Install:** copy the `switch` folder from `lp3-nx-v0.1.zip` to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
+**Install:** copy the `switch` folder from `lp3-nx-v0.2.zip` to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
 8 GB RAM), run `portsetup.exe` from `lp3-nx-installer-v0.1.zip` with your own Xbox 360 disc dump (no title update). It
 builds the game files and the shader caches in about 3–4 hours; copy its `switch` folder to the SD too, merging folders.
 Start `lp3-nx.nro` (a forwarder is recommended). No Python or building needed.

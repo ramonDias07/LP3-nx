@@ -1,0 +1,48 @@
+<<<<
+  const float font = ImGui::GetFontSize();
+  const float line = g_text_size * 1.3f;
+  float help_h = line;
+  auto taller = [&](const std::vector<Setting>& rows) {
+    for (const Setting& s : rows)
+      if (!s.help.empty())
+        help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
+  };
+  taller(settings_);
+  taller(controls_[0]);
+  const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
+  return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
+====
+  const float font = ImGui::GetFontSize();
+  const float line = g_text_size * 1.3f;
+  // lp3-nx (2026-12-03): measured once per layout, not per frame. It word-wrapped every row's help (about 44 strings)
+  // on each frame the menu was open, on the UI thread. The key: the width, the sizes, and the helps' count and total
+  // length (a language change rebuilds the rows with other texts).
+  size_t helps = 0, letters = 0;
+  for (const std::vector<Setting>* rows : {&settings_, &controls_[0]})
+    for (const Setting& s : *rows)
+      if (!s.help.empty()) {
+        ++helps;
+        letters += s.help.size();
+      }
+  static float cached_width = -1.0f, cached_font = 0.0f, cached_text = 0.0f, cached_height = 0.0f;
+  static size_t cached_helps = 0, cached_letters = 0;
+  if (width == cached_width && font == cached_font && g_text_size == cached_text && helps == cached_helps &&
+      letters == cached_letters)
+    return cached_height;
+  float help_h = line;
+  auto taller = [&](const std::vector<Setting>& rows) {
+    for (const Setting& s : rows)
+      if (!s.help.empty())
+        help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
+  };
+  taller(settings_);
+  taller(controls_[0]);
+  const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
+  cached_width = width;
+  cached_font = font;
+  cached_text = g_text_size;
+  cached_helps = helps;
+  cached_letters = letters;
+  cached_height = font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
+  return cached_height;
+>>>>

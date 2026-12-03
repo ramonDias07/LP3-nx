@@ -1,0 +1,29 @@
+<<<<
+// lp3-nx (2026-12-03): the bytes of the files right inside a save's folder (0: empty, or nothing was written).
+uint64_t BytesInside(const std::filesystem::path& folder) {
+  uint64_t total = 0;
+  for (const auto& f : rex::filesystem::ListFiles(folder)) {
+    if (f.type == rex::filesystem::FileInfo::Type::kFile) total += f.total_size;
+  }
+  return total;
+}
+====
+// lp3-nx (2026-12-03): the bytes of every file in a save's folder, its subfolders included (0: empty, or nothing was
+// written). An error while looking counts as "holds something": the caller deletes on 0.
+uint64_t BytesInside(const std::filesystem::path& folder) {
+  uint64_t total = 0;
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(folder, ec), end;
+  if (ec) return 1;
+  for (; it != end; it.increment(ec)) {
+    if (ec) return total ? total : 1;
+    std::error_code file_ec;
+    if (it->is_regular_file(file_ec) && !file_ec) {
+      const auto size = it->file_size(file_ec);
+      if (file_ec) return total ? total : 1;
+      total += size;
+    }
+  }
+  return total;
+}
+>>>>

@@ -1,0 +1,6 @@
+<<<<
+void Shutdown();  // OnShutdown / atexit: the base CPU and GPU rates back, the worker stopped
+====
+void Shutdown();  // OnShutdown / the window's closing: the base CPU and GPU rates back, the worker stopped
+void Release();   // focus lost (HOME): the base rates back; the worker goes on and may boost again later
+>>>>

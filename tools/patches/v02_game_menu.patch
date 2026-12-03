@@ -1,0 +1,106 @@
+<<<<
+bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileEdit>& edits) {
+  std::string text;
+  {
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+====
+bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileEdit>& edits) {
+  std::string text;
+  {
+    // lp3-nx (2026-12-03): a file that is there and cannot be read is left alone (it was written again with the edited
+    // keys only, the rest of the user's settings lost).
+    std::error_code exists_ec;
+    const bool exists = std::filesystem::exists(path, exists_ec);
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (exists && (!in || in.bad())) {
+      REXLOG_ERROR("game menu: {} could not be read: nothing is saved", rex::path_to_utf8(path));
+      return false;
+    }
+  }
+>>>>
+<<<<
+  std::filesystem::path temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream o(temporary, std::ios::binary | std::ios::trunc);
+    if (!o)
+      return false;
+    o.write(out.data(), std::streamsize(out.size()));
+    if (!o.good())
+      return false;
+  }
+  std::error_code ec;
+  std::filesystem::remove(path, ec);  // the Switch's file system renames onto no existing file
+  std::filesystem::rename(temporary, path, ec);
+  return !ec;
+}
+====
+  // lp3-nx (2026-12-03): the file is never away without a whole copy of it on the card. The new text is written, closed
+  // and its size read back before the old file moves to .bak; a full card or a failed write leaves the old file as it
+  // was. The Switch's file system renames onto no existing file, so the old one steps aside first; were the game closed
+  // between the two renames, the start puts the .bak back (RexApp, before the config is loaded).
+  std::filesystem::path temporary = path, backup = path;
+  temporary += ".tmp";
+  backup += ".bak";
+  std::error_code ec;
+  {
+    std::ofstream o(temporary, std::ios::binary | std::ios::trunc);
+    if (!o)
+      return false;
+    o.write(out.data(), std::streamsize(out.size()));
+    o.flush();
+    const bool written = o.good();
+    o.close();
+    if (!written || o.fail() || std::filesystem::file_size(temporary, ec) != out.size() || ec) {
+      ec.clear();
+      std::filesystem::remove(temporary, ec);
+      REXLOG_ERROR("game menu: {} could not be written (is the card full?): the settings file is unchanged",
+                   rex::path_to_utf8(temporary));
+      return false;
+    }
+  }
+  std::filesystem::remove(backup, ec);
+  ec.clear();
+  const bool had_file = std::filesystem::exists(path, ec);
+  ec.clear();
+  if (had_file) {
+    std::filesystem::rename(path, backup, ec);
+    if (ec) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      return false;
+    }
+  }
+  std::filesystem::rename(temporary, path, ec);
+  if (ec) {
+    std::error_code back;
+    if (had_file)
+      std::filesystem::rename(backup, path, back);
+    std::filesystem::remove(temporary, back);
+    return false;
+  }
+  std::filesystem::remove(backup, ec);
+  return true;
+}
+>>>>
+<<<<
+        if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
+          Change(s, -1);
+        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow) ||
+            Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+          Change(s, +1);
+====
+        // lp3-nx (2026-12-03): an action row (RESTORE DEFAULTS, FACTORY SETTINGS, the controls' reset) answers A only.
+        // Left and Right repeat while held: 0.3 s on FACTORY SETTINGS was its two presses.
+        const bool action = IsAction(s);
+        if (!action && Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
+          Change(s, -1);
+        if ((!action && Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) ||
+            Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+          Change(s, +1);
+>>>>

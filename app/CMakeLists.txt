@@ -1130,7 +1130,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "Author: Houndbr - Base by ChanseyIsTheBest - renut_nx_ultimate_base"  # lp3-nx 2026-12-01 (the user): port author, then the base and its author
-        VERSION "0.1"  # lp3-nx 2026-12-02 (the user): the release v0.1 (was the base's 1.0.2)
+        VERSION "0.2"  # lp3-nx 2026-12-03: v0.2 (v0.1 on 2026-12-02; was the base's 1.0.2)
         ${RENUT_ICON_ARG})
 endif()
 

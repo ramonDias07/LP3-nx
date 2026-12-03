@@ -1,0 +1,8 @@
+<<<<
+  REXLOG_INFO("Window closing, shutting down...");
+  shutting_down_.store(true, std::memory_order_release);
+====
+  REXLOG_INFO("Window closing, shutting down...");
+  OnClosingEarly();  // lp3-nx (2026-12-03): the console's clock rates back before anything can hang or hard-exit
+  shutting_down_.store(true, std::memory_order_release);
+>>>>

@@ -234,16 +234,27 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
   }
 }
 
+#ifdef __SWITCH__
+extern "C" void randomGet(void* buf, size_t len);  // libnx <switch/kernel/random.h>
+#endif
+
 u32 NetDll_XNetRandom_entry(u32 caller, mapped_void buffer_ptr, u32 length) {
   // lp3-nx 2026-11-30: real random bytes, as Xenia does. The old constant 0xBB fill gave every
   // actor GUID the game creates (appCreateGuid) the same value; UE3 checkpoints store actors by
   // GUID, so a reload mixed them up (Lost Planet 3: respawn inside the rock at the ice-cave entrance).
-  thread_local std::random_device rd;
   auto* out = reinterpret_cast<uint8_t*>(static_cast<void*>(buffer_ptr));
+#ifdef __SWITCH__
+  // lp3-nx (2026-12-03): the system's generator. devkitA64's std::random_device has no entropy source (its
+  // c++config.h defines none): it is an mt19937 with the fixed seed 5489, so every start and every thread drew the
+  // same bytes, and the GUIDs differed within one run only.
+  randomGet(out, length);
+#else
+  thread_local std::random_device rd;
   for (u32 i = 0; i < length; i += 4) {
     uint32_t v = rd();
     std::memcpy(out + i, &v, std::min<u32>(4, length - i));
   }
+#endif
 
   return 0;
 }

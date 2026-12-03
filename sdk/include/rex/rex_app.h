@@ -112,6 +112,9 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
 
   /// Called before cleanup begins. Release custom resources here.
   virtual void OnShutdown() {}
+  // lp3-nx (2026-12-03): the first thing OnClosing does, on every close, before the hard exit that skips OnShutdown.
+  // For what must be given back to the console whatever happens next (the clock rates). Must be quick and not block.
+  virtual void OnClosingEarly() {}
 
   /// Called after path defaults are computed, before Runtime is constructed.
   /// Override to adjust game/user/update data paths programmatically.

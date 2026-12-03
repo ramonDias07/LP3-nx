@@ -59,7 +59,10 @@ public:
             pending_.store(false, std::memory_order_release);
           });
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        // lp3-nx (2026-12-03): 33 ms, not 16. The game presents 30 frames a second and the UI thread built a whole
+        // ImGui frame 60 times a second for as long as any dialog wanted one: all session with the fps counter on
+        // (the user's default), and the full menu while it is open.
+        std::this_thread::sleep_for(std::chrono::milliseconds(33));
       }
     });
   }

@@ -76,7 +76,9 @@ REXCVAR_DEFINE_INT32(lp3_renut_occlusion_budget_ms, 1000, "Banjo/Renut",
     .range(0, 1000);
 // lp3-nx (2026-11-28, bench): live mirrors of the two cvars above (no longer init-only), updated by change callbacks
 // (which also fire when lp3.toml is applied at start). AllowanceLocked reads them on every call.
-std::atomic<int32_t> g_live_wait_us{2000};
+// lp3-nx (2026-12-03): each mirror starts at its cvar's default. A reset to the default fires no callback and a toml
+// without the key never did: the game then ran on the mirror's old test value (2000 us / 400 ms / fuzzy 256).
+std::atomic<int32_t> g_live_wait_us{1000000};
 static const bool g_live_wait_us_reg = [] {
   rex::cvar::RegisterChangeCallback("lp3_renut_occlusion_wait_us", [](std::string_view, std::string_view v) {
     g_live_wait_us.store(std::clamp<int32_t>(std::atoi(std::string(v).c_str()), 0, 1000000),
@@ -84,7 +86,7 @@ static const bool g_live_wait_us_reg = [] {
   });
   return true;
 }();
-std::atomic<int32_t> g_live_budget_ms{400};
+std::atomic<int32_t> g_live_budget_ms{1000};
 static const bool g_live_budget_ms_reg = [] {
   rex::cvar::RegisterChangeCallback("lp3_renut_occlusion_budget_ms", [](std::string_view, std::string_view v) {
     g_live_budget_ms.store(std::clamp<int32_t>(std::atoi(std::string(v).c_str()), 0, 1000),
@@ -104,7 +106,10 @@ static const bool g_live_guest_box_reg = [] {
   return true;
 }();
 // lp3-nx (2026-11-28, t42-early-occlusion.md): a live switch, as for guest_box.
-REXCVAR_DEFINE_BOOL(lp3_renut_occlusion_early_submit, false, "Banjo/Renut",
+// lp3-nx (2026-12-03): default true. The mirror below started true while the cvar said false, and no shipped toml has
+// the key: early submit has been ON in every build since the mirror (t61 and v0.1 were measured with it). The cvar
+// now says what runs.
+REXCVAR_DEFINE_BOOL(lp3_renut_occlusion_early_submit, true, "Banjo/Renut",
                     "lp3_renut_occlusion_real (deko3d): after the game's occlusion query batch (the first draw, clear or "
                     "resolve outside a query after an END) the command list holding it goes to the GPU at once, as at a game "
                     "kick (its fills first), at most 3 times a frame; and a GetData that starts waiting for a count whose "
@@ -225,7 +230,7 @@ REXCVAR_DEFINE_INT32(lp3_renut_occlusion_box_fuzzy_pixels, 0, "Banjo/Renut",
   "the nearest recent box (within box_lag_frames) of about the same size (reach 0.67..1.5x) and place that never counted "
   "more than this many guest pixels (a flare source, not a mesh). 0: off. Live")
   .range(0, 1000000);
-std::atomic<int32_t> g_live_box_fuzzy_px{256};  // t39: on again with the strict match (t37 loose: objects vanished); bench 12
+std::atomic<int32_t> g_live_box_fuzzy_px{0};  // t39: on again with the strict match (t37 loose: objects vanished); bench 12
 static const bool g_live_box_fuzzy_px_reg = [] {
   rex::cvar::RegisterChangeCallback("lp3_renut_occlusion_box_fuzzy_pixels", [](std::string_view, std::string_view v) {
     g_live_box_fuzzy_px.store(std::clamp<int32_t>(std::atoi(std::string(v).c_str()), 0, 1000000),

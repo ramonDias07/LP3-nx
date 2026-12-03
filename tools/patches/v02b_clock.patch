@@ -1,0 +1,36 @@
+<<<<
+  std::lock_guard<std::mutex> lock(g_lock);
+  if (g_exit.load()) return;
+  const int64_t now = NowNs();
+  const bool gap = g.last_tick_ns != 0 && now - g.last_tick_ns > kGapNs;
+====
+  std::lock_guard<std::mutex> lock(g_lock);
+  if (g_exit.load() || g_released.load()) return;  // released: nothing is read or set until the focus is back
+  const int64_t now = NowNs();
+  const bool gap = g.last_tick_ns != 0 && now - g.last_tick_ns > kGapNs;
+>>>>
+<<<<
+std::atomic<int64_t> g_need_since{0};  // ns since when the average is above the limit, 0 = no need
+====
+std::atomic<int64_t> g_need_since{0};  // ns since when the average is above the limit, 0 = no need
+std::atomic<bool> g_released{false};   // Release .. Resume: the focus is away, the worker sets nothing
+>>>>
+<<<<
+  std::lock_guard<std::mutex> lock(g_lock);
+  if (g_exit.load()) return;
+  RestoreLocked("on focus loss");
+}
+====
+  std::lock_guard<std::mutex> lock(g_lock);
+  if (g_exit.load()) return;
+  g_released.store(true);  // a tick before the suspension would see the old need and boost again
+  g_need_since.store(0, std::memory_order_relaxed);
+  RestoreLocked("on focus loss");
+}
+
+// The focus is back: the worker decides again, from a fresh need.
+void Resume() {
+  g_need_since.store(0, std::memory_order_relaxed);
+  g_released.store(false);
+}
+>>>>

@@ -1,0 +1,60 @@
+<<<<
+    std::error_code exists_ec;
+    const bool exists = std::filesystem::exists(path, exists_ec);
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (exists && (!in || in.bad())) {
+      REXLOG_ERROR("game menu: {} could not be read: nothing is saved", path.string());
+      return false;
+    }
+  }
+====
+    std::error_code exists_ec;
+    bool exists = std::filesystem::exists(path, exists_ec);
+    if (exists_ec) {  // the card did not answer: not "there is no file"
+      REXLOG_ERROR("game menu: {} could not be looked at ({}): nothing is saved", path.string(), exists_ec.message());
+      return false;
+    }
+    // A save whose two renames both failed left the user's file as .bak only: it comes back before anything else, and
+    // nothing is written while it cannot (the write below would hold the edited keys alone and then drop the .bak).
+    std::filesystem::path left_backup = path;
+    left_backup += ".bak";
+    if (!exists && std::filesystem::exists(left_backup, exists_ec)) {
+      std::error_code back_ec;
+      std::filesystem::rename(left_backup, path, back_ec);
+      if (back_ec) {
+        REXLOG_ERROR("game menu: {} could not be put back as {}: nothing is saved", left_backup.string(), path.string());
+        return false;
+      }
+      exists = true;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::error_code size_ec;
+    const auto size_on_card = exists ? std::filesystem::file_size(path, size_ec) : 0;
+    if (exists && (!in || in.bad() || size_ec || size_on_card != text.size())) {
+      REXLOG_ERROR("game menu: {} could not be read whole: nothing is saved", path.string());
+      return false;
+    }
+  }
+>>>>
+<<<<
+  size_t helps = 0, letters = 0;
+  for (const std::vector<Setting>* rows : {&settings_, &controls_[0]})
+    for (const Setting& s : *rows)
+      if (!s.help.empty()) {
+        ++helps;
+        letters += s.help.size();
+      }
+====
+  size_t helps = 0, letters = 1469598103934665603ull;  // `letters`: FNV-1a of every help's text
+  for (const std::vector<Setting>* rows : {&settings_, &controls_[0]})
+    for (const Setting& s : *rows)
+      if (!s.help.empty()) {
+        ++helps;
+        for (const char c : s.help)
+          letters = (letters ^ uint8_t(c)) * 1099511628211ull;
+      }
+>>>>

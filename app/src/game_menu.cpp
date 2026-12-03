@@ -274,9 +274,36 @@ bool IsTableLine(const std::string& line, std::string* name) {
 bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileEdit>& edits) {
   std::string text;
   {
+    // lp3-nx (2026-12-03): a file that is there and cannot be read is left alone (it was written again with the edited
+    // keys only, the rest of the user's settings lost).
+    std::error_code exists_ec;
+    bool exists = std::filesystem::exists(path, exists_ec);
+    if (exists_ec) {  // the card did not answer: not "there is no file"
+      REXLOG_ERROR("game menu: {} could not be looked at ({}): nothing is saved", path.string(), exists_ec.message());
+      return false;
+    }
+    // A save whose two renames both failed left the user's file as .bak only: it comes back before anything else, and
+    // nothing is written while it cannot (the write below would hold the edited keys alone and then drop the .bak).
+    std::filesystem::path left_backup = path;
+    left_backup += ".bak";
+    if (!exists && std::filesystem::exists(left_backup, exists_ec)) {
+      std::error_code back_ec;
+      std::filesystem::rename(left_backup, path, back_ec);
+      if (back_ec) {
+        REXLOG_ERROR("game menu: {} could not be put back as {}: nothing is saved", left_backup.string(), path.string());
+        return false;
+      }
+      exists = true;
+    }
     std::ifstream in(path, std::ios::binary);
     if (in)
       text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::error_code size_ec;
+    const auto size_on_card = exists ? std::filesystem::file_size(path, size_ec) : 0;
+    if (exists && (!in || in.bad() || size_ec || size_on_card != text.size())) {
+      REXLOG_ERROR("game menu: {} could not be read whole: nothing is saved", path.string());
+      return false;
+    }
   }
   const bool crlf = text.find("\r\n") != std::string::npos;
   std::vector<std::string> lines;
@@ -352,20 +379,52 @@ bool UpdateConfigFile(const std::filesystem::path& path, const std::vector<FileE
     out += l;
     out += crlf ? "\r\n" : "\n";
   }
-  std::filesystem::path temporary = path;
+  // lp3-nx (2026-12-03): the file is never away without a whole copy of it on the card. The new text is written, closed
+  // and its size read back before the old file moves to .bak; a full card or a failed write leaves the old file as it
+  // was. The Switch's file system renames onto no existing file, so the old one steps aside first; were the game closed
+  // between the two renames, the start puts the .bak back (RexApp, before the config is loaded).
+  std::filesystem::path temporary = path, backup = path;
   temporary += ".tmp";
+  backup += ".bak";
+  std::error_code ec;
   {
     std::ofstream o(temporary, std::ios::binary | std::ios::trunc);
     if (!o)
       return false;
     o.write(out.data(), std::streamsize(out.size()));
-    if (!o.good())
+    o.flush();
+    const bool written = o.good();
+    o.close();
+    if (!written || o.fail() || std::filesystem::file_size(temporary, ec) != out.size() || ec) {
+      ec.clear();
+      std::filesystem::remove(temporary, ec);
+      REXLOG_ERROR("game menu: {} could not be written (is the card full?): the settings file is unchanged",
+                   temporary.string());
       return false;
+    }
   }
-  std::error_code ec;
-  std::filesystem::remove(path, ec);  // the Switch's file system renames onto no existing file
+  std::filesystem::remove(backup, ec);
+  ec.clear();
+  const bool had_file = std::filesystem::exists(path, ec);
+  ec.clear();
+  if (had_file) {
+    std::filesystem::rename(path, backup, ec);
+    if (ec) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      return false;
+    }
+  }
   std::filesystem::rename(temporary, path, ec);
-  return !ec;
+  if (ec) {
+    std::error_code back;
+    if (had_file)
+      std::filesystem::rename(backup, path, back);
+    std::filesystem::remove(temporary, back);
+    return false;
+  }
+  std::filesystem::remove(backup, ec);
+  return true;
 }
 
 // ---- The settings ---------------------------------------------------------------------------------------------------
@@ -1159,9 +1218,12 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
       if (tab_ != kAchievements && tab_ != kTests) {
         Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
-        if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
+        // lp3-nx (2026-12-03): an action row (RESTORE DEFAULTS, FACTORY SETTINGS, the controls' reset) answers A only.
+        // Left and Right repeat while held: 0.3 s on FACTORY SETTINGS was its two presses.
+        const bool action = IsAction(s);
+        if (!action && Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
           Change(s, -1);
-        if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow) ||
+        if ((!action && Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) ||
             Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
           Change(s, +1);
       } else if (tab_ == kTests && Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false)) {
@@ -1604,6 +1666,22 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
 float GameMenuDialog::FooterHeight(float width) const {
   const float font = ImGui::GetFontSize();
   const float line = g_text_size * 1.3f;
+  // lp3-nx (2026-12-03): measured once per layout, not per frame. It word-wrapped every row's help (about 44 strings)
+  // on each frame the menu was open, on the UI thread. The key: the width, the sizes, and the helps' count and total
+  // length (a language change rebuilds the rows with other texts).
+  size_t helps = 0, letters = 1469598103934665603ull;  // `letters`: FNV-1a of every help's text
+  for (const std::vector<Setting>* rows : {&settings_, &controls_[0]})
+    for (const Setting& s : *rows)
+      if (!s.help.empty()) {
+        ++helps;
+        for (const char c : s.help)
+          letters = (letters ^ uint8_t(c)) * 1099511628211ull;
+      }
+  static float cached_width = -1.0f, cached_font = 0.0f, cached_text = 0.0f, cached_height = 0.0f;
+  static size_t cached_helps = 0, cached_letters = 0;
+  if (width == cached_width && font == cached_font && g_text_size == cached_text && helps == cached_helps &&
+      letters == cached_letters)
+    return cached_height;
   float help_h = line;
   auto taller = [&](const std::vector<Setting>& rows) {
     for (const Setting& s : rows)
@@ -1613,7 +1691,13 @@ float GameMenuDialog::FooterHeight(float width) const {
   taller(settings_);
   taller(controls_[0]);
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
-  return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
+  cached_width = width;
+  cached_font = font;
+  cached_text = g_text_size;
+  cached_helps = helps;
+  cached_letters = letters;
+  cached_height = font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
+  return cached_height;
 }
 
 float GameMenuDialog::FooterKeysHeight() const {

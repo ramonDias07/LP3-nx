@@ -1,0 +1,90 @@
+<<<<
+bool CopyFile(const std::filesystem::path& source, const std::filesystem::path& target) {
+====
+// lp3-nx (2026-12-03): the bytes of the files right inside a save's folder (0: empty, or nothing was written).
+uint64_t BytesInside(const std::filesystem::path& folder) {
+  uint64_t total = 0;
+  for (const auto& f : rex::filesystem::ListFiles(folder)) {
+    if (f.type == rex::filesystem::FileInfo::Type::kFile) total += f.total_size;
+  }
+  return total;
+}
+
+// lp3-nx (2026-12-03): one thread at a time sets a save aside, puts one back or drops the one set aside. The game
+// lists and opens saves from two threads: both saw the same interrupted save, the first put it back, and the second
+// then deleted what the first had just restored (its own rename found nothing to move). Taken before
+// global_critical_region_, never inside it. Recursive: SetAsideContent puts an older one back first.
+std::recursive_mutex g_set_aside_mutex;
+
+bool CopyFile(const std::filesystem::path& source, const std::filesystem::path& target) {
+>>>>
+<<<<
+  {
+    bool was_rewriting = false;
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      const auto it = std::find(rewriting_.begin(), rewriting_.end(), path);
+      if (it != rewriting_.end()) {
+        rewriting_.erase(it);
+        was_rewriting = true;
+      }
+    }
+    const std::filesystem::path aside = ResolveSetAsidePath(path);
+    std::error_code ec;
+    if (was_rewriting && std::filesystem::exists(aside, ec)) {
+      std::filesystem::remove_all(aside, ec);
+      REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
+    }
+  }
+====
+  {
+    std::lock_guard<std::recursive_mutex> set_aside_lock(g_set_aside_mutex);
+    bool was_rewriting = false;
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      const auto it = std::find(rewriting_.begin(), rewriting_.end(), path);
+      if (it != rewriting_.end()) {
+        rewriting_.erase(it);
+        was_rewriting = true;
+      }
+    }
+    const std::filesystem::path aside = ResolveSetAsidePath(path);
+    std::error_code ec;
+    if (was_rewriting && std::filesystem::exists(aside, ec)) {
+      // lp3-nx (2026-12-03): the save before goes only when the new one holds something. A write that failed (a full
+      // card) and was closed left an empty save in its place, and the one before it was deleted here.
+      if (BytesInside(path) != 0) {
+        std::filesystem::remove_all(aside, ec);
+        REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
+      } else {
+        std::filesystem::remove_all(path, ec);
+        ec.clear();
+        std::filesystem::rename(aside, path, ec);
+        REXSYS_ERROR("[save] '{}' was closed EMPTY after being written again (is the card full?): the save before it "
+                     "is {} -> {}", name, ec ? "NOT back" : "back", ThatHasInside(path));
+      }
+    }
+  }
+>>>>
+<<<<
+  if (!AtomicRewriteOn()) return;  // renut-ultimate: blur_content_atomic_rewrite off, as before
+  const std::filesystem::path aside = ResolveSetAsidePath(package_path);
+  std::error_code ec;
+  if (!std::filesystem::exists(aside, ec) || IsPackagePathOpen(package_path)) return;
+====
+  if (!AtomicRewriteOn()) return;  // renut-ultimate: blur_content_atomic_rewrite off, as before
+  std::lock_guard<std::recursive_mutex> set_aside_lock(g_set_aside_mutex);  // lp3-nx (2026-12-03)
+  const std::filesystem::path aside = ResolveSetAsidePath(package_path);
+  std::error_code ec;
+  if (!std::filesystem::exists(aside, ec) || IsPackagePathOpen(package_path)) return;
+>>>>
+<<<<
+  const std::filesystem::path path = ResolvePackagePath(xuid, data);
+  PutBackInterrupted(path);  // an older unfinished write first: the whole save it set aside is the one to keep
+====
+  // lp3-nx (2026-12-03): held until the save is in rewriting_: between the rename and that, another thread's
+  // PutBackInterrupted took the save just set aside for an interrupted one.
+  std::lock_guard<std::recursive_mutex> set_aside_lock(g_set_aside_mutex);
+  const std::filesystem::path path = ResolvePackagePath(xuid, data);
+  PutBackInterrupted(path);  // an older unfinished write first: the whole save it set aside is the one to keep
+>>>>

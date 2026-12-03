@@ -213,8 +213,28 @@ bool ReXApp::SetupEnvironment() {
   // Load config FIRST so log cvars have final values. The application's built-in defaults go first; the config
   // file overrides them key by key. sa2-nx: without a config file, the application's default one is written first,
   // so the player has a file to edit.
+  // lp3-nx (2026-12-03): the game menu saves the file by moving the old one to .bak and the new one into its place. A
+  // game closed between the two leaves only the .bak: it is the user's file, and it comes back before a default one
+  // is written over its name.
+  // When the .bak cannot come back, no default file is written over its name (the next save would then drop the
+  // .bak, the user's only copy): the game starts on the built-in settings and the menu puts the .bak back when it can.
+  bool backup_stuck = false;
+  if (!config_path_.empty()) {
+    std::filesystem::path backup = config_path_;
+    backup += ".bak";
+    std::error_code backup_ec;
+    const bool has_config = std::filesystem::exists(config_path_, backup_ec);
+    if (!backup_ec && std::filesystem::exists(backup, backup_ec) && !backup_ec) {
+      if (has_config) {
+        std::filesystem::remove(backup, backup_ec);  // a save's last step that failed: the file in place is the new one
+      } else {
+        std::filesystem::rename(backup, config_path_, backup_ec);
+        backup_stuck = bool(backup_ec);
+      }
+    }
+  }
   if (const std::string_view default_file = DefaultConfigFile();
-      !default_file.empty() && !config_path_.empty() && !std::filesystem::exists(config_path_)) {
+      !backup_stuck && !default_file.empty() && !config_path_.empty() && !std::filesystem::exists(config_path_)) {
     std::ofstream out(config_path_, std::ios::binary);
     out.write(default_file.data(), std::streamsize(default_file.size()));
   }
@@ -634,6 +654,7 @@ void ReXApp::OnKeyDown(ui::KeyEvent& e) {
 void ReXApp::OnClosing(ui::UIEvent& e) {
   (void)e;
   REXLOG_INFO("Window closing, shutting down...");
+  OnClosingEarly();  // lp3-nx (2026-12-03): the console's clock rates back before anything can hang or hard-exit
   shutting_down_.store(true, std::memory_order_release);
   if (runtime_ && runtime_->kernel_state()) {
     runtime_->kernel_state()->TerminateTitle();

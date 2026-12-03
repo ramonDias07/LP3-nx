@@ -1,0 +1,13 @@
+<<<<
+        if (!focused) {
+            lp3::clock::Release();  // lp3-nx (2026-12-03): HOME may suspend or close the game with the boost applied
+            banjo::pgo::DumpNow();
+        }
+====
+        if (!focused) {
+            lp3::clock::Release();  // lp3-nx (2026-12-03): HOME may suspend or close the game with the boost applied
+            banjo::pgo::DumpNow();
+        } else {
+            lp3::clock::Resume();
+        }
+>>>>

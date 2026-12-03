@@ -1279,9 +1279,20 @@ constexpr float kMaxSampleMs = 250.0f;            // one stall (loading, sleep) 
 constexpr int64_t kNeedNs = 250000000LL;          // need must last this long to start a boost
 constexpr int64_t kBoostMinNs = 2000000000LL;     // a boost stays at least 2 s
 constexpr int64_t kNoNeedNs = 3000000000LL;       // and ends after 3 s without need
+// lp3-nx (2026-12-03): a boost that ends and is needed again within kRetriggerNs was ended too soon: the frame time was
+// good BECAUSE of the boost (logs-t61-boost/lp3_004.log: GPU boost on/off five times in 16 s, each return to the base
+// rate about 0.5 s at 38-41 ms). Each such return doubles the time without need the next boost waits for, up to
+// kNoNeedMaxNs; a boost that starts later than kRetriggerNs after the last one ended waits the plain 3 s again.
+constexpr int64_t kRetriggerNs = 10000000000LL;   // 10 s
+constexpr int64_t kNoNeedMaxNs = 60000000000LL;   // 60 s
+inline int64_t NextHoldNs(int64_t hold_ns, int64_t last_off_ns, int64_t now) {
+  if (last_off_ns == 0 || now - last_off_ns > kRetriggerNs) return kNoNeedNs;
+  return std::min<int64_t>(std::max<int64_t>(hold_ns, kNoNeedNs) * 2, kNoNeedMaxNs);
+}
 constexpr int64_t kSummaryNs = 60000000000LL;     // counters line every 60 s
 std::atomic<float> g_avg_ms{0.0f};
 std::atomic<int64_t> g_need_since{0};  // ns since when the average is above the limit, 0 = no need
+std::atomic<bool> g_released{false};   // Release .. Resume: the focus is away, the worker sets nothing
 std::atomic<bool> g_active_pub{false};
 
 std::mutex g_lock;  // guards `g`, `gg` and every clkrst call of the worker and of Shutdown
@@ -1300,6 +1311,8 @@ struct State {
   bool boost = false;    // false = IDLE: the base rate, the port touches nothing
   int64_t boost_since_ns = 0;
   int64_t last_need_ns = 0;
+  int64_t hold_ns = kNoNeedNs;  // the time without need this boost waits for before it ends (NextHoldNs)
+  int64_t last_off_ns = 0;      // when the last boost ended
   int64_t boost_acc_ns = 0;  // time in BOOST in the current 60 s window
   int64_t window_start_ns = 0;
   uint32_t resets_start = 0;
@@ -1318,6 +1331,8 @@ struct GpuState {
   bool dock = false;
   int64_t boost_since_ns = 0;
   int64_t last_need_ns = 0;
+  int64_t hold_ns = kNoNeedNs;  // as State's
+  int64_t last_off_ns = 0;
   int64_t boost_acc_ns = 0;
 } gg;
 std::atomic<bool> g_gpu_active_pub{false};
@@ -1460,9 +1475,10 @@ void TickCpu(int want, int64_t now, bool gap, Reads& reads, bool allow) {
   const bool need = need_since != 0;
   if (g.boost) {
     if (need) g.last_need_ns = now;
-    if (now - g.boost_since_ns >= kBoostMinNs && now - g.last_need_ns >= kNoNeedNs) {
+    if (now - g.boost_since_ns >= kBoostMinNs && now - g.last_need_ns >= g.hold_ns) {
       // BOOST -> IDLE: the base rate comes back once.
       const bool ok = g.orig_hz != 0 ? SetCpu(g.orig_hz) : true;
+      g.last_off_ns = now;
       REXLOG_WARN("[LP3 clock] boost off after {:.1f} s (CPU -> {} MHz{})", double(now - g.boost_since_ns) / 1e9,
                   g.orig_hz / 1000000u, ok ? "" : ", REFUSED");
       g.boost = false;
@@ -1477,6 +1493,7 @@ void TickCpu(int want, int64_t now, bool gap, Reads& reads, bool allow) {
     if (cpu == 0) return;
     if (cpu + kTolHz >= uint32_t(want) * 1000000u) return;
     g.boost = true;
+    g.hold_ns = NextHoldNs(g.hold_ns, g.last_off_ns, now);
     g.boost_since_ns = now;
     g.last_need_ns = now;
     g.held = true;
@@ -1565,6 +1582,7 @@ void TickGpu(int want, int64_t now, bool gap, Reads& reads, bool allow) {
     if (reads.gpu < kGpuFloorHz) return;  // FastLoad's temporary rate: wait for the real base
     gg.base_hz = reads.gpu;
     gg.boost = true;
+    gg.hold_ns = NextHoldNs(gg.hold_ns, gg.last_off_ns, now);
     gg.boost_since_ns = now;
     gg.last_need_ns = now;
     gg.others.clear();
@@ -1596,8 +1614,9 @@ void TickGpu(int want, int64_t now, bool gap, Reads& reads, bool allow) {
     REXLOG_WARN("[LP3 clock] GPU boost off (dock change after {:.1f} s)", double(now - gg.boost_since_ns) / 1e9);
     return;
   }
-  if (now - gg.boost_since_ns >= kBoostMinNs && now - gg.last_need_ns >= kNoNeedNs) {
+  if (now - gg.boost_since_ns >= kBoostMinNs && now - gg.last_need_ns >= gg.hold_ns) {
     const bool ok = gg.base_hz != 0 ? SetGpu(gg.base_hz) : true;
+    gg.last_off_ns = now;
     REXLOG_WARN("[LP3 clock] GPU boost off after {:.1f} s (GPU -> {} MHz{})", double(now - gg.boost_since_ns) / 1e9,
                 gg.base_hz / 1000000u, ok ? "" : ", REFUSED");
     gg.boost = false;
@@ -1641,7 +1660,7 @@ void Tick() {
   const int want = Normalize(REXCVAR_GET(lp3_cpu_boost_mhz));
   const int want_gpu = NormalizeGpu(REXCVAR_GET(lp3_gpu_boost_mhz));
   std::lock_guard<std::mutex> lock(g_lock);
-  if (g_exit.load()) return;
+  if (g_exit.load() || g_released.load()) return;  // released: nothing is read or set until the focus is back
   const int64_t now = NowNs();
   const bool gap = g.last_tick_ns != 0 && now - g.last_tick_ns > kGapNs;
   const int64_t dt_ns = g.last_tick_ns != 0 && !gap ? now - g.last_tick_ns : 0;
@@ -1873,22 +1892,46 @@ void OnSwap() {
   previous = now;
 }
 
-// OnShutdown / atexit (XMOW Restaurar): the base CPU and GPU rates back (once; nothing when not set or paused).
-void Shutdown() {
-  std::lock_guard<std::mutex> lock(g_lock);
-  g_exit.store(true);  // the worker does not set anything after this
+// The base CPU and GPU rates back (once; nothing when not set or paused). Holds g_lock.
+void RestoreLocked(const char* when) {
   if (g.held && !g.paused && g.orig_hz != 0) {
     const bool ok = SetCpu(g.orig_hz);
-    REXLOG_WARN("[LP3 clock] CPU -> {} MHz (restored at exit{})", g.orig_hz / 1000000u, ok ? "" : ", REFUSED");
+    REXLOG_WARN("[LP3 clock] CPU -> {} MHz (restored {}{})", g.orig_hz / 1000000u, when, ok ? "" : ", REFUSED");
   }
   g.held = false;
   g.set_mhz = 0;
+  g.boost = false;
+  g_active_pub.store(false);
   if (gg.boost && !gg.paused && gg.base_hz != 0) {
     const bool ok = SetGpu(gg.base_hz);
-    REXLOG_WARN("[LP3 clock] GPU -> {} MHz (restored at exit{})", gg.base_hz / 1000000u, ok ? "" : ", REFUSED");
+    REXLOG_WARN("[LP3 clock] GPU -> {} MHz (restored {}{})", gg.base_hz / 1000000u, when, ok ? "" : ", REFUSED");
   }
   gg.boost = false;
   g_gpu_active_pub.store(false);
+}
+
+// OnShutdown and the window's closing (XMOW Restaurar): the base rates back and the worker stopped.
+void Shutdown() {
+  std::lock_guard<std::mutex> lock(g_lock);
+  g_exit.store(true);  // the worker does not set anything after this
+  RestoreLocked("at exit");
+}
+
+// lp3-nx (2026-12-03): the game lost the focus (HOME, a system dialog): the process may be suspended or closed from
+// there with no further call, and clkrst's rates are the console's, not the process's. The base rates come back now;
+// the worker starts a boost again when the game is back and needs one.
+void Release() {
+  std::lock_guard<std::mutex> lock(g_lock);
+  if (g_exit.load()) return;
+  g_released.store(true);  // a tick before the suspension would see the old need and boost again
+  g_need_since.store(0, std::memory_order_relaxed);
+  RestoreLocked("on focus loss");
+}
+
+// The focus is back: the worker decides again, from a fresh need.
+void Resume() {
+  g_need_since.store(0, std::memory_order_relaxed);
+  g_released.store(false);
 }
 
 bool CpuActive() { return g_active_pub.load(std::memory_order_relaxed); }

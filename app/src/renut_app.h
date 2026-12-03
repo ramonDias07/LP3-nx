@@ -330,8 +330,17 @@ public:
 
     // The PGO-instrumented build saves its counts when the game loses focus (HOME menu): it may be closed from there.
     void OnWindowFocusChanged(bool focused) override {
-        if (!focused) banjo::pgo::DumpNow();
+        if (!focused) {
+            lp3::clock::Release();  // lp3-nx (2026-12-03): HOME may suspend or close the game with the boost applied
+            banjo::pgo::DumpNow();
+        } else {
+            lp3::clock::Resume();
+        }
     }
+
+    // lp3-nx (2026-12-03): OnClosing ends the process without OnShutdown (banjo_switch_close_shutdown is off) and
+    // __libnx_exit runs no atexit handler: the base clocks go back here.
+    void OnClosingEarly() override { lp3::clock::Shutdown(); }
 
     void OnShutdown() override {
         lp3::clock::Shutdown();  // lp3-nx (2026-11-29, t49): the base clocks back

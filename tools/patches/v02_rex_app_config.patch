@@ -1,0 +1,17 @@
+<<<<
+  if (const std::string_view default_file = DefaultConfigFile();
+      !default_file.empty() && !config_path_.empty() && !std::filesystem::exists(config_path_)) {
+====
+  // lp3-nx (2026-12-03): the game menu saves the file by moving the old one to .bak and the new one into its place. A
+  // game closed between the two leaves only the .bak: it is the user's file, and it comes back before a default one
+  // is written over its name.
+  if (!config_path_.empty() && !std::filesystem::exists(config_path_)) {
+    std::filesystem::path backup = config_path_;
+    backup += ".bak";
+    std::error_code backup_ec;
+    if (std::filesystem::exists(backup, backup_ec))
+      std::filesystem::rename(backup, config_path_, backup_ec);
+  }
+  if (const std::string_view default_file = DefaultConfigFile();
+      !default_file.empty() && !config_path_.empty() && !std::filesystem::exists(config_path_)) {
+>>>>

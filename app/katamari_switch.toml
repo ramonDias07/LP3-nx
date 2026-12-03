@@ -1,59 +1,83 @@
-# Lost Planet 3 for the Switch: your options. Every other setting is built into the NRO
-# (app/katamari_switch_defaults.toml; file names kept from the base). Delete this file and the game writes it again at the next start.
-
-# Samples per pixel of the game's edge smoothing (MSAA): 1 (off, the default), 2 or 4 (the game's own).
-# Fewer gives rougher edges and less GPU work.
-msaa_level = 1
-
-# Frame rate cap: "Off" (the game's own, uncapped as on the Xbox 360) or "30".
-frame_cap = "Off"
-
-# Language: 1 = English, 2 = Japanese.
-user_language = 1
-
-# Face buttons by position, as on an Xbox pad (bottom = A). false = by letter.
-input_xbox_layout = true
-
-# Single Joy-Cons are held sideways, one per player.
-input_joycon_sideways = true
-# With it, a single Joy-Con's stick is turned for the sideways grip.
-input_joycon_sideways_stick = true
-
-# Button mapping for each player: the Switch buttons that press each Xbox button. Empty = default.
-# Buttons: A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR NONE. Example: a = "B, ZR"
-
-[input_p1]
-a = ""
-b = ""
-x = ""
-y = ""
-lb = ""
-rb = ""
-lt = ""
-rt = ""
-start = ""
-back = ""
-ls = ""
-rs = ""
-up = ""
-down = ""
-left = ""
-right = ""
-
-[input_p2]
-a = ""
-b = ""
-x = ""
-y = ""
-lb = ""
-rb = ""
-lt = ""
-rt = ""
-start = ""
-back = ""
-ls = ""
-rs = ""
-up = ""
-down = ""
-left = ""
-right = ""
+# Lost Planet 3 for the Switch: the settings file the game writes when lp3.toml is missing. It is the release's
+# lp3.toml (trabalho/release-v0.1/lp3.toml), kept equal to it: without the shipped file the game still starts with
+# the release's settings (log off, 30 fps cap, Nintendo button layout).
+# Auto-generated cvar configuration
+log_level = "off"
+log_max_file_size_mb = 20
+banjo_xma_frame_cache = false
+input_xbox_layout = false
+masseffect_io_warning_ms = 0
+masseffect_io_summary_s = 0
+gpu_allow_invalid_fetch_constants = true
+readback_memexport = false
+readback_memexport_fast = false
+banjo_renderer = "renut"
+banjo_renut_fur_shells_percent = 75
+banjo_renut_portrait_fur_shells_percent = 50
+banjo_renut_portrait_msaa_samples = 2
+banjo_renut_smaa = false
+banjo_renut_smaa_after_ps = "C77695D32754A122"
+banjo_renut_render_height_handheld = 540
+banjo_renut_host_mips = false
+banjo_deko3d_skin_once = true
+banjo_deko3d_latency_trim = true
+banjo_deko3d_background_compile_share = 100
+banjo_renut_textures_reserve_mb = 384
+banjo_renut_diag_gpu_shaders = false
+banjo_display_sync = true
+renut_gpu_backend = "deko3d"
+renut_gpu_profile = 0.000000
+renut_gpu_profile_counters = false
+banjo_renut_diag_draw_log_every = 30
+sasrt_gpu_diag_profile_vs = false
+renut_shadow_resolution = "1x"
+banjo_renut_dynamic_resolution_docked = false
+banjo_renut_dynamic_docked_low = 720
+renut_post_process_precision = "Game"
+banjo_deko3d_variant_log = false
+frame_cap = "30"
+banjo_d3d_api_clear = true
+banjo_d3d_api_resolve = true
+banjo_d3d_native_draw_indexed = true
+banjo_d3d_native_draw_vertices = true
+banjo_stall_watch_seconds = 0
+masseffect_native_flat_identity = true
+masseffect_native_fast_pair = true
+masseffect_native_raw_microcode = true
+masseffect_native_pm4_fast = true
+masseffect_notify_no_lock = true
+masseffect_native_diag_reuse = false
+masseffect_nvk_cache_per_stage = true
+masseffect_native_indices_cache = true
+masseffect_native_dedupe_max_fingerprint = 16384
+masseffect_native_compare_fast = true
+masseffect_native_fast_copy = true
+masseffect_native_fingerprint_mode = 2
+masseffect_native_upload_memory = 1
+masseffect_native_deferred_recording = true
+banjo_deferred_core = 0
+masseffect_deferred_native_fast = true
+masseffect_deferred_native_update = true
+switch_perf_count_calls = false
+banjo_hot_guard_calls = 0
+banjo_hot_guard_period = 0
+lp3_show_fps = true
+lp3_renut_diag_drawlog_on_capture = 0
+lp3_renut_diag_drawlog_on_stale = 0
+lp3_renut_diag_value_probe = false
+lp3_renut_occlusion_box_fuzzy_pixels = 0
+lp3_renut_occlusion_stale = false
+lp3_renut_occlusion_wait_us = 1000000
+lp3_renut_occlusion_budget_ms = 1000
+lp3_renut_occlusion_min = 0
+lp3_renut_occlusion_empty_zero = false
+banjo_renut_dynamic_resolution_handheld = false
+lp3_ue3_distortion = false
+lp3_ue3_drop_particle_distortion = false
+lp3_ue3_composite_dynamic_lights = true
+lp3_ue3_particle_lod_bias = 1
+lp3_gpu_boost_mhz = 614
+lp3_cpu_boost_mhz = 1785
+lp3_ue3_shadow_filter_bias = 0
+lp3_ue3_settings = true
+banjo_deko3d_compile_wait_boost = false
