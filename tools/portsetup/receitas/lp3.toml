@@ -68,10 +68,11 @@ from = "lp3-nx.nro"
 from = "lp3.toml"
 
 # deko3d_shaders.bin: o cache DKSH (uam) das variantes que o jogo pede; vai ao lado do NRO. A lista (data\lp3_variants.txt) traz so
-# chave + shader + constantes de cada variante (sem codigo do jogo), uma por chave do cache do console de 02/12/2026 (31895 chaves,
-# 318289964 bytes, tag bnx5), reconstruidas da pipeline_list.bin + logs/deko3d_variants do LP3; o texto da variante e o GLSL do
-# glsl_opt com os #define depois da 1a linha, e a chave (FNV-1a 64 do texto) e conferida. Todas as 31895 chaves tem variante.
-# Teste de 02/12: mesmo conjunto de chaves, 31727 DKSH com os mesmos bytes e 168 (0,5%) com bytes diferentes (uam nao
+# chave + shader + constantes de cada variante (sem codigo do jogo). Lista de 08/12/2026: 33977 linhas = as 31895 de 02/12 + 2082
+# novas, filtradas pelas chaves do cache do console de 08/12 (38052 chaves, 360853704 bytes, sha256 26cedc78..., tag bnx5; as 4075
+# sem variante sao do tempo de execucao, sem GLSL no pacote). Cache de 02/12: 31895 chaves, 318289964 bytes. Reconstruidas da pipeline_list.bin + logs/deko3d_variants do LP3; o texto da variante e o GLSL do
+# glsl_opt com os #define depois da 1a linha, e a chave (FNV-1a 64 do texto) e conferida.
+# Teste de 02/12 (lista de 31895): mesmo conjunto de chaves, 31727 DKSH com os mesmos bytes e 168 (0,5%) com bytes diferentes (uam nao
 # deterministico entre maquinas?), mesma chave e DKSH valido; o arquivo sai com 318313260 bytes (SHA-256 9cf9c4a9...3a8b).
 [dksh]
 list = "data/lp3_variants.txt"

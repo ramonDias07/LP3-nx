@@ -15,6 +15,9 @@
 #include <rex/logging.h>
 #include <rex/thread.h>
 
+#include "../netplay/xlive_api.h"  // lp3-nx netplay
+#include "../netplay/xsession.h"
+
 namespace rex {
 namespace kernel {
 namespace xam {
@@ -31,6 +34,11 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                                       uint32_t buffer_length) {
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
+  // lp3-nx netplay: the session messages go to XSession (fork xgi_app.cc); the rest falls through.
+  if (netplay::Enabled()) {
+    X_HRESULT netplay_result = X_E_SUCCESS;
+    if (netplay::DispatchXgiMessage(message, buffer_ptr, buffer_length, &netplay_result)) return netplay_result;
+  }
   switch (message) {
     case 0x000B0006: {
       assert_true(!buffer_length || buffer_length == 24);

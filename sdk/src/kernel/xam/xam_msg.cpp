@@ -29,11 +29,14 @@ namespace xam {
 using namespace rex::system;
 using namespace rex::system::xam;
 
+void LiveTrace(const char* what, uint32_t a, uint32_t b, uint32_t result);  // xam_user.cpp (xam_fake_live)
+
 u32 XMsgInProcessCall_entry(u32 app, u32 message, u32 arg1, u32 arg2) {
   auto result = REX_KERNEL_STATE()->app_manager()->DispatchMessageSync(app, message, arg1, arg2);
   if (result == X_ERROR_NOT_FOUND) {
     REXKRNL_ERROR("XMsgInProcessCall: app {:08X} undefined", app);
   }
+  LiveTrace("XMsgInProcessCall", app, message, result);
   return result;
 }
 
@@ -43,6 +46,7 @@ u32 XMsgSystemProcessCall_entry(u32 app, u32 message, u32 buffer, u32 buffer_len
   if (result == X_ERROR_NOT_FOUND) {
     REXKRNL_ERROR("XMsgSystemProcessCall: app {:08X} undefined", app);
   }
+  LiveTrace("XMsgSystemProcessCall", app, message, result);
   return result;
 }
 
@@ -56,6 +60,7 @@ X_HRESULT xeXMsgStartIORequestEx(uint32_t app, uint32_t message, uint32_t overla
                                  XMSGSTARTIOREQUEST_UNKNOWNARG* unknown) {
   auto result = REX_KERNEL_STATE()->app_manager()->DispatchMessageAsync(app, message, buffer_ptr,
                                                                         buffer_length);
+  LiveTrace("XMsgStartIORequest", app, message, result);
   if (result == X_E_NOTFOUND) {
     REXKRNL_ERROR("XMsgStartIORequestEx: app {:08X} undefined", app);
     result = X_E_INVALIDARG;

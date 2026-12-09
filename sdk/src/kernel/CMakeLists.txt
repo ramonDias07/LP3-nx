@@ -28,6 +28,10 @@ set(REXKERNEL_SOURCES
     xam/apps/xgi_app.cpp
     xam/apps/xlivebase_app.cpp
     xam/apps/xmp_app.cpp
+    # lp3-nx netplay (2026-12-03): Xenia-WebServices client, ported from Xenia Canary Netplay
+    xam/netplay/xlive_api.cpp
+    xam/netplay/xsession.cpp
+    xam/netplay/upnp.cpp
 
     # XBDM subsystem - provides __imp__Xbdm* symbols
     xbdm/xbdm_module.cpp
@@ -69,3 +73,26 @@ list(TRANSFORM REXKERNEL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 target_sources(rexruntime PRIVATE ${REXKERNEL_SOURCES})
 
 target_link_libraries(rexruntime PRIVATE o1heap rexcore rexfilesystem rexui rexaudio rexinput imgui)
+
+# lp3-nx netplay (2026-12-03): nlohmann JSON (header only, from inja) and, on Switch, libcurl (HTTP, and HTTPS through
+# the libnx ssl service backend: the system's own CA list). t84 (2026-12-08): miniupnpc 2.3.3 for UPnP forwarding.
+# The PC build has no HTTP client: netplay logs that and stays idle.
+target_include_directories(rexruntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/inja/third_party/include")
+if(REXGLUE_PLATFORM_SWITCH)
+    target_include_directories(rexruntime PRIVATE "${DEVKITPRO}/portlibs/switch/include")
+    set(LP3_MINIUPNPC "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/miniupnpc")
+    add_library(lp3_miniupnpc STATIC
+        ${LP3_MINIUPNPC}/src/addr_is_reserved.c ${LP3_MINIUPNPC}/src/connecthostport.c
+        ${LP3_MINIUPNPC}/src/igd_desc_parse.c ${LP3_MINIUPNPC}/src/minisoap.c ${LP3_MINIUPNPC}/src/minissdpc.c
+        ${LP3_MINIUPNPC}/src/miniupnpc.c ${LP3_MINIUPNPC}/src/miniwget.c ${LP3_MINIUPNPC}/src/minixml.c
+        ${LP3_MINIUPNPC}/src/portlistingparse.c ${LP3_MINIUPNPC}/src/receivedata.c
+        ${LP3_MINIUPNPC}/src/upnpcommands.c ${LP3_MINIUPNPC}/src/upnpdev.c ${LP3_MINIUPNPC}/src/upnperrors.c
+        ${LP3_MINIUPNPC}/src/upnpreplyparse.c)
+    target_include_directories(lp3_miniupnpc PUBLIC "${LP3_MINIUPNPC}/include"
+        PRIVATE "${LP3_MINIUPNPC}/src" "${LP3_MINIUPNPC}/switch" "${DEVKITPRO}/libnx/include")
+    target_compile_definitions(lp3_miniupnpc PRIVATE __SWITCH__ MINIUPNPC_SET_SOCKET_TIMEOUT MINIUPNPC_GET_SRC_ADDR
+        _BSD_SOURCE _DEFAULT_SOURCE)
+    target_compile_options(lp3_miniupnpc PRIVATE -include "${LP3_MINIUPNPC}/switch/switch_compat.h")
+    target_include_directories(rexruntime PRIVATE "${LP3_MINIUPNPC}/include")
+    target_link_libraries(rexruntime PRIVATE lp3_miniupnpc "${DEVKITPRO}/portlibs/switch/lib/libcurl.a" z nx)
+endif()

@@ -13,6 +13,8 @@
 #include <rex/logging.h>
 #include <rex/thread.h>
 
+#include "../netplay/xlive_api.h"  // lp3-nx netplay
+
 namespace rex {
 namespace kernel {
 namespace xam {
@@ -29,6 +31,16 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
                                             uint32_t buffer_length) {
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
+  if (netplay::Enabled()) {  // lp3-nx netplay (fork xlivebase_app.cc, reduced)
+    if (message == 0x00058003) return X_E_SUCCESS;  // XLiveBaseLogonGetHR: logged on
+    if (message == 0x0005800E) {                    // XUserMuteListQuery: nobody is muted
+      if (!buffer_ptr || !buffer_length) return X_E_INVALIDARG;
+      if (memory::load_and_swap<uint32_t>(buffer + 0) >= 4) return X_E_INVALIDARG;
+      memory::store_and_swap<uint32_t>(buffer + 0x10, 0);  // X_MUTE_LIST_QUERY.result
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(buffer_length), 0);
+      return X_E_SUCCESS;
+    }
+  }
   switch (message) {
     case 0x00058004: {
       // Called on startup, seems to just return a bool in the buffer.

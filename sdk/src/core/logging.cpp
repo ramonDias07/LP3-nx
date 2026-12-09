@@ -33,6 +33,7 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/net/socket.h>
 #include <rex/platform.h>
 #include <rex/platform/env.h>
 #include <rex/sys_counters.h>
@@ -413,7 +414,7 @@ class TcpLogSink : public spdlog::sinks::base_sink<std::mutex> {
 int ConnectLogNetwork(const std::string& target) {
   const size_t colon = target.rfind(':');
   if (colon == std::string::npos) return -1;
-  if (R_FAILED(socketInitializeDefault())) return -1;
+  if (!rex::net::socket_service_init()) return -1;  // shared with netplay: one init only
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(uint16_t(std::stoi(target.substr(colon + 1))));

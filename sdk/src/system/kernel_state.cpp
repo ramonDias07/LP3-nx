@@ -13,6 +13,9 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <system_error>
 #include <string>
 
 #include <fmt/format.h>
@@ -338,6 +341,98 @@ std::vector<AchievementInfo> KernelState::loaded_achievements() const {
   return achievement_manager_.ListAchievements();
 }
 
+// PortZone names.toml (ports criados, 03/12/2026): at each start, write the title's achievement names next to
+// the unlock file, so stores like PortZone can show them. Data comes from the user's own default.xex (XDBF).
+// Format: PortZone docs/portzone-json.md#achievements. Written only when the content changed (.tmp + rename).
+namespace {
+std::string NamesTomlEscape(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (char c : s) {
+    const unsigned char ch = static_cast<unsigned char>(c);
+    switch (c) {
+      case '\0': break;  // XSTR padding
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\t': out += "\\t"; break;
+      case '\n': out += "\\n"; break;
+      case '\f': out += "\\f"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (ch < 0x20 || ch == 0x7F)
+          out += fmt::format("\\u{:04X}", ch);
+        else
+          out += c;
+    }
+  }
+  return out;
+}
+
+void WriteAchievementNamesToml(const util::XdbfGameData& db, uint32_t title_id,
+                               const std::filesystem::path& dir) {
+  if (!db.is_valid())
+    return;
+  const auto entries = db.GetAchievements();
+  if (entries.empty())
+    return;
+  struct Lang {
+    XLanguage id;
+    const char* key;
+  };
+  static constexpr Lang kLangs[] = {{XLanguage::kEnglish, "english"},
+                                    {XLanguage::kGerman, "german"},
+                                    {XLanguage::kFrench, "french"},
+                                    {XLanguage::kSpanish, "spanish"},
+                                    {XLanguage::kItalian, "italian"}};
+  std::string text;
+  text += "# Achievement names for stores like PortZone, written from default.xex at each start.\n\n";
+  text += fmt::format("title_id = \"{:08X}\"\n", title_id);
+  for (const auto& e : entries) {
+    text += "\n[[achievements]]\n";
+    text += fmt::format("id = {}\n", uint32_t(uint16_t(e.id)));
+    text += fmt::format("gamerscore = {}\n", uint32_t(uint16_t(e.gamerscore)));
+    text += fmt::format("flags = {}\n", uint32_t(e.flags));
+    for (const Lang& l : kLangs) {
+      if (db.title(l.id).empty())
+        continue;  // not one of the game's languages
+      text += fmt::format("label_{} = \"{}\"\n", l.key,
+                          NamesTomlEscape(db.GetStringTableEntry(l.id, uint16_t(e.label_id))));
+      text += fmt::format("description_{} = \"{}\"\n", l.key,
+                          NamesTomlEscape(db.GetStringTableEntry(l.id, uint16_t(e.description_id))));
+      text += fmt::format("locked_{} = \"{}\"\n", l.key,
+                          NamesTomlEscape(db.GetStringTableEntry(l.id, uint16_t(e.unachieved_id))));
+    }
+  }
+  const std::filesystem::path path = dir / "names.toml";
+  {
+    std::ifstream in(path, std::ios::binary);
+    if (in) {
+      std::ostringstream old;
+      old << in.rdbuf();
+      if (old.str() == text)
+        return;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  std::filesystem::path tmp = path;
+  tmp += ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << text;
+    if (!out.good()) {
+      REXLOG_WARN("[achievements] could not write {}", tmp.string());
+      return;
+    }
+  }
+  std::filesystem::remove(path, ec);
+  std::filesystem::rename(tmp, path, ec);
+  REXLOG_INFO("[achievements] names.toml: {} achievements written to {}{}", entries.size(), path.string(),
+              ec ? " (rename failed: " + ec.message() + ")" : "");
+}
+}  // namespace
+
 void KernelState::LoadAchievementsData() {
   std::vector<AchievementInfo> achievements;
 
@@ -369,6 +464,7 @@ void KernelState::LoadAchievementsData() {
     achievement_manager_.SetUnlockSavePath(user_root / "achievements" /
                                            fmt::format("{:08X}.toml", title_id()));
     achievement_manager_.LoadUnlockState();
+    WriteAchievementNamesToml(db, title_id(), user_root / "achievements");
   }
 }
 

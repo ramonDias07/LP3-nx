@@ -38,6 +38,8 @@
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xenumerator.h>
 #include <rex/system/xio.h>
+
+#include "netplay/xsession.h"  // lp3-nx netplay
 #include <rex/system/xthread.h>
 #include <rex/system/thread_state.h>
 #include <rex/system/xtypes.h>
@@ -85,6 +87,13 @@ REXCVAR_DEFINE_BOOL(pokersmash_profile_binary_limit, true, "Kernel",
                     "XamUserWriteProfileSettings leaves out (and logs) a binary or content setting larger than a "
                     "profile setting holds (XPROFILE_SETTING_MAX_SIZE, 1,000 bytes) instead of copying that many bytes "
                     "from guest memory. false: any size copied, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// lp3-nx (2026-12-03, online probe): the player is signed in to Xbox Live with every privilege, the network link is up,
+// and every Live question the game asks (XMsg app messages, XNet calls, privileges) is logged as [LIVE]. A probe to see
+// what a Live multiplayer menu asks for; nothing answers on the network side yet.
+REXCVAR_DEFINE_BOOL(xam_fake_live, false, "Kernel",
+                    "Probe: the player counts as signed in to Xbox Live with every privilege, the network link is up, "
+                    "and the game's Live calls are logged as [LIVE]. No online play behind it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(xam_guest_profiles, false, "Kernel",
                     "Players 2 to 4 signed in by xam_guest_signin / xam_guest_signin_on_connect are local profiles of "
@@ -302,7 +311,8 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
       auto type = user_profile->type() & type_mask;
       if (type & (2 | 4)) {
         // maybe online profile?
-        xuid = user_profile->xuid();
+        // t73: with netplay, Xenia's GetLogonXUID: the online XUID (type mask 2 or 4, as Xenia v6 xam_user.cc)
+        xuid = netplay::Enabled() ? netplay::OnlineXuid() : user_profile->xuid();
         result = X_E_SUCCESS;
       } else if (type & 1) {
         // maybe offline profile?
@@ -321,12 +331,29 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
   return result;
 }
 
+// lp3-nx (xam_fake_live): the first 8 calls of each (what, a, b), so a poll every frame does not fill the log.
+// lp3-nx netplay: a server address also makes the profile online.
+bool FakeLive() { return REXCVAR_GET(xam_fake_live) || netplay::Enabled(); }
+void LiveTrace(const char* what, uint32_t a, uint32_t b, uint32_t result) {
+  if (!FakeLive()) return;
+  static std::mutex mutex;
+  static std::map<std::string, int> seen;
+  char key[128];
+  std::snprintf(key, sizeof(key), "%s %08X %08X", what, a, b);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (++seen[key] > 8) return;
+  }
+  REXKRNL_INFO("[LIVE] {} {:08X} {:08X} -> {:08X}", what, a, b, result);
+}
+
 u32 XamUserGetSigninState_entry(u32 user_index) {
   uint32_t signin_state = 0;
   if (user_index < 4) {
     if (user_index == 0) {
       const auto& user_profile = REX_KERNEL_STATE()->user_profile();
-      signin_state = user_profile->signin_state();
+      signin_state = FakeLive() ? 2 : user_profile->signin_state();  // 2: signed in to Live
+      LiveTrace("XamUserGetSigninState", user_index, 0, signin_state);
     } else {
       AutoSignInGuests();  // hexic2-nx: xam_guest_signin_on_connect
       if (IsGuest(user_index)) {
@@ -383,8 +410,13 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
 
   const auto& user_profile = REX_KERNEL_STATE()->user_profile();
   info->xuid = user_profile->xuid();
-  info->signin_state = user_profile->signin_state();
+  // t73: Xenia v6 XamUserGetSigninInfo: flags 0 or ONLINE_XUID_ONLY (1) give the online XUID, OFFLINE_XUID_ONLY (2)
+  // alone the profile's. Only with netplay on: off, the XUID stays (the saves use it).
+  if (netplay::Enabled() && (flags == 0 || (flags & 1))) info->xuid = netplay::OnlineXuid();
+  info->signin_state = FakeLive() ? 2 : user_profile->signin_state();
+  if (FakeLive()) info->unk08 = 1;  // XUSER_INFO_FLAG_LIVE_ENABLED (the XUID stays: the saves use it)
   rex::string::copy_truncating(info->name, user_profile->name(), rex::countof(info->name));
+  LiveTrace("XamUserGetSigninInfo", user_index, flags, info->signin_state);
   return X_E_SUCCESS;
 }
 
@@ -736,8 +768,9 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, u32 mask, mapped_u32 out_value) 
     }
   }
 
-  // If we deny everything, games should hopefully not try to do stuff.
-  *out_value = 0;
+  // If we deny everything, games should hopefully not try to do stuff. xam_fake_live: everything allowed.
+  *out_value = FakeLive() ? 1 : 0;
+  LiveTrace("XamUserCheckPrivilege", user_index, mask, *out_value);
   TraceUser("XamUserCheckPrivilege", user_index == 0xFF ? 1 : user_index, X_ERROR_SUCCESS, mask);
   return X_ERROR_SUCCESS;
 }
@@ -1131,12 +1164,32 @@ u32 XamWriteGamerTile_entry(u32 arg1, u32 arg2, u32 arg3, u32 arg4, u32 arg5, u3
   return X_ERROR_SUCCESS;
 }
 
+// lp3-nx netplay: XUID of a signed-in user (the profile or one of its guests), 0 when nobody is there.
+uint64_t SignedInXuid(uint32_t user_index) {
+  if (user_index == 0) {  // t73: netplay sees the online XUID, as the game does (XamUserGetXUID online)
+    return netplay::Enabled() ? netplay::OnlineXuid() : REX_KERNEL_STATE()->user_profile()->xuid();
+  }
+  return IsGuest(user_index) ? GuestXuid(user_index) : 0;
+}
+
 u32 XamSessionCreateHandle_entry(mapped_u32 handle_ptr) {
+  if (netplay::Enabled()) {  // lp3-nx netplay: a real XSession (fork xam_user.cc)
+    uint32_t handle = 0;
+    const uint32_t result = netplay::SessionCreateHandle(&handle);
+    *handle_ptr = handle;
+    return result;
+  }
   *handle_ptr = 0xCAFEDEAD;
   return X_ERROR_SUCCESS;
 }
 
 u32 XamSessionRefObjByHandle_entry(u32 handle, mapped_u32 obj_ptr) {
+  if (netplay::Enabled()) {  // lp3-nx netplay (fork xam_user.cc)
+    uint32_t obj = 0;
+    const uint32_t result = netplay::SessionRefObjByHandle(handle, &obj);
+    *obj_ptr = obj;
+    return result;
+  }
   assert_true(handle == 0xCAFEDEAD);
   // TODO(PermaNull): Implement this properly,
   // For the time being returning 0xDEADF00D will prevent crashing.

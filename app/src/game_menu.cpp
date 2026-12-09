@@ -47,6 +47,18 @@ int RexSwitchApplyFourCoreMode(int on);  // threading_switch.cpp: the forwarder'
 }
 #endif
 
+// lp3-nx t73: the Switch's keyboard applet (sdk/src/kernel/xam/xam_ui_switch.cpp, XamShowKeyboardUI's), for the
+// GAMERTAG row. Off the Switch it answers kUnavailable.
+namespace rex::kernel::xam {
+enum class SwitchKeyboardResult { kAccepted, kCancelled, kUnavailable };
+SwitchKeyboardResult ShowSwitchKeyboard(const std::u16string& title, const std::u16string& description,
+                                        const std::u16string& default_text, uint32_t flags, uint32_t max_chars,
+                                        std::u16string& out_text);
+}  // namespace rex::kernel::xam
+namespace rex::kernel::xam::netplay {
+uint64_t OnlineXuid();  // xlive_api.cpp: this console's online XUID (0009...), made once, kept in the SD
+}  // namespace rex::kernel::xam::netplay
+
 // blur-nx (2026-11-18): the menu's colour and font, both at once (the font: the atlas made again between frames).
 REXCVAR_DEFINE_STRING(menu_color, "Green", "UI",
                       "The game menu's colour: Green, Yellow, Red, Blue, Purple, Pink, Orange, White or Rainbow");
@@ -513,8 +525,88 @@ std::map<std::string, std::string> ReadPadrao(const std::filesystem::path& path)
   return out;
 }
 bool IsAction(const GameMenuDialog::Setting& s) { return !s.key.empty() && s.key[0] == '#'; }
+
+// lp3-nx t73: the gamertag row (user_gamertag, sdk user_profile.cpp): A opens the keyboard; its one choice is the
+// tag. Xenia's rule (profile_manager.cc IsGamertagValid): 1-15 characters, a letter first, then letters and digits,
+// single spaces between words.
+constexpr const char* kGamertagKey = "user_gamertag";
+constexpr const char* kXuidKey = "#xuid";  // the PROFILE tab's online XUID line (shown only)
+// lp3-nx t84: online over the internet (sdk xlive_api.cpp / upnp.cpp): on/off, the server (typed on the keyboard, as
+// the gamertag) and the router forwarding. Xenia Canary Netplay's public server is the default.
+constexpr const char* kOnlineKey = "netplay_online";
+constexpr const char* kServerKey = "netplay_api_address";
+constexpr const char* kUpnpKey = "netplay_upnp";
+bool IsTextKey(const std::string& k) { return k == kGamertagKey || k == kServerKey; }  // A / touch: the keyboard
+std::string g_gamertag_refused;  // the last name the keyboard gave that Xenia's rule refuses (shown on the row)
+bool GamertagValid(const std::string& t) {
+  if (t.empty() || t.size() > 15) return false;
+  auto alpha = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+  auto alnum = [&](char c) { return alpha(c) || (c >= '0' && c <= '9'); };
+  if (!alpha(t[0]) || t.back() == ' ') return false;
+  for (size_t i = 1; i < t.size(); ++i) {
+    if (t[i] == ' ') {
+      if (t[i - 1] == ' ') return false;
+    } else if (!alnum(t[i])) {
+      return false;
+    }
+  }
+  return true;
+}
 const GameMenuDialog::Setting* g_restore_confirm = nullptr;  // the restore row waiting for its second A
 const GameMenuDialog::Setting* g_restore_done = nullptr;     // the restore row just run (its value says so)
+
+// lp3-nx t73: the PROFILE tab, as Xenia's Create Profile (gamertag box; its Xbox Live: this console's online XUID).
+std::vector<Setting> MakeProfile() {
+  std::vector<Setting> s;
+  if (rex::cvar::GetFlagInfo(kGamertagKey)) {
+    Setting x;
+    x.label = "GAMERTAG";
+    x.key = kGamertagKey;
+    x.restart = true;
+    x.choices = {Q("User", "User")};  // LoadValues puts the current tag here
+    x.help = "YOUR NAME ONLINE, ON XENIA'S SERVERS AND FOR XENIA PLAYERS: 1 TO 15 CHARACTERS, A LETTER FIRST, THEN "
+             "LETTERS, DIGITS AND SINGLE SPACES. TOUCH THE NAME OR PRESS A: THE SWITCH KEYBOARD. TAKEN AT THE NEXT START";
+    s.push_back(std::move(x));
+  }
+  Setting id;
+  id.label = "ONLINE ID (XUID)";
+  id.key = kXuidKey;
+  char hex[17];
+  std::snprintf(hex, sizeof(hex), "%016llX", static_cast<unsigned long long>(rex::kernel::xam::netplay::OnlineXuid()));
+  id.choices = {C(hex, hex, hex)};
+  id.help = "THIS CONSOLE'S ONLINE ID, AS XENIA GIVES EACH PROFILE ONE: MADE ONCE AND KEPT ON THE SD CARD "
+            "(netplay_xuid.txt). THE SAVES KEEP THEIR OWN";
+  s.push_back(std::move(id));
+  auto on_off_row = [&](const char* label, const char* key, std::string help) {
+    if (!rex::cvar::GetFlagInfo(key))
+      return;
+    Setting x;
+    x.label = label;
+    x.key = key;
+    x.restart = true;
+    x.choices = OnOff();
+    x.default_choice = 0;  // ON
+    x.help = std::move(help);
+    s.push_back(std::move(x));
+  };
+  on_off_row("ONLINE", kOnlineKey,
+             "PLAY ONLINE WITH XENIA AND SWITCH PLAYERS: XBOX LIVE IN THE GAME'S MENU GOES TO THE SERVER BELOW. OFF: "
+             "NO NETWORK USE AT ALL. TAKEN AT THE NEXT START");
+  if (rex::cvar::GetFlagInfo(kServerKey)) {
+    Setting x;
+    x.label = "SERVER";
+    x.key = kServerKey;
+    x.restart = true;
+    x.choices = {Q("", "")};  // LoadValues puts the current address here
+    x.help = "THE ROOM SERVER (XENIA-WEBSERVICES). XENIA CANARY NETPLAY'S PUBLIC ONE BY DEFAULT, SO XENIA PLAYERS "
+             "SEE YOUR ROOMS. TOUCH IT OR PRESS A: THE SWITCH KEYBOARD. TAKEN AT THE NEXT START";
+    s.push_back(std::move(x));
+  }
+  on_off_row("UPNP", kUpnpKey,
+             "ASKS THE ROUTER TO OPEN THE GAME'S PORTS, SO PLAYERS ON OTHER NETWORKS CAN JOIN THE ROOMS YOU CREATE. "
+             "OFF, OR A ROUTER WITHOUT UPNP: OPEN TCP 8675 8685 AND UDP 1000 37000 BY HAND. TAKEN AT THE NEXT START");
+  return s;
+}
 
 std::vector<Setting> MakeSettings(const std::string& file) {
   std::vector<Setting> s;
@@ -789,6 +881,7 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
 std::string TabName(int i) {
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
+  if (i == 7) return "Profile";  // lp3-nx t73: kProfile (English only, as Tests)
   if (i == 6) return "Tests";  // lp3-nx (2026-11-28, bench): kTests (English only: a test tool)
   return TrD(T_TAB_CONTROLS, i - 1);
 }
@@ -986,6 +1079,7 @@ void GameMenuDialog::Relabel() {
 void GameMenuDialog::LoadValues() {
   if (!loaded_) {
     settings_ = MakeSettings(config_path_.filename().string());
+    profile_ = MakeProfile();
     for (int p = 0; p < 4; ++p)
       controls_[p] = MakeControls(p);
   }
@@ -996,6 +1090,8 @@ void GameMenuDialog::LoadValues() {
     if (loaded_ && (s.restart || s.dirty))
       return;
     const std::string raw = CurrentRaw(s);
+    if (IsTextKey(s.key))
+      s.choices = {Q(raw, raw)};  // lp3-nx t73: the row's one choice is the tag (t84: or the server)
     s.value = FindChoice(s, raw);
     if (s.value < 0)
       s.custom = raw;
@@ -1003,6 +1099,8 @@ void GameMenuDialog::LoadValues() {
       s.running = s.value;
   };
   for (Setting& s : settings_)
+    load(s);
+  for (Setting& s : profile_)
     load(s);
   for (auto& player : controls_)
     for (Setting& s : player)
@@ -1058,6 +1156,59 @@ void GameMenuDialog::Change(Setting& s, int step) {
     return;
   }
   g_restore_confirm = g_restore_done = nullptr;
+  if (s.key == kXuidKey)
+    return;  // lp3-nx t73: shown only
+  if (s.key == kGamertagKey) {  // lp3-nx t73: the keyboard (blocks this frame until it closes)
+    if (step == 0)  // A, or a touch anywhere on the row's value (its arrows too): the keyboard
+      return;
+    const std::string old = s.choices.empty() ? std::string("User") : s.choices[0].raw;
+    std::u16string out;
+    const auto r = rex::kernel::xam::ShowSwitchKeyboard(
+        u"Gamertag", u"1-15 characters: a letter first, then letters, digits and single spaces",
+        std::u16string(old.begin(), old.end()), 0, 15, out);
+    if (r != rex::kernel::xam::SwitchKeyboardResult::kAccepted)
+      return;
+    std::string tag;
+    for (char16_t c : out)
+      tag.push_back(c < 0x80 ? char(c) : '?');
+    if (!GamertagValid(tag)) {
+      g_gamertag_refused = tag.empty() ? std::string("(EMPTY)") : tag;
+      REXLOG_WARN("game menu: gamertag \"{}\" refused (Xenia's rule)", tag);
+      return;
+    }
+    g_gamertag_refused.clear();
+    if (tag == old)
+      return;
+    s.choices = {Q(tag, tag)};
+    s.value = 0;
+    s.running = -1;  // the * of a value for the next start
+    s.dirty = true;
+    REXLOG_INFO("game menu: gamertag \"{}\" (from the next start)", tag);
+    return;
+  }
+  if (s.key == kServerKey) {  // lp3-nx t84: the server address on the keyboard, as the gamertag
+    if (step == 0)
+      return;
+    const std::string old = s.choices.empty() ? std::string() : s.choices[0].raw;
+    std::u16string out;
+    const auto r = rex::kernel::xam::ShowSwitchKeyboard(
+        u"Server", u"Room server address, e.g. https://xenia-netplay-2a0298c0e3f4.herokuapp.com/",
+        std::u16string(old.begin(), old.end()), 0, 120, out);
+    if (r != rex::kernel::xam::SwitchKeyboardResult::kAccepted)
+      return;
+    std::string addr;
+    for (char16_t c : out)
+      if (c > 0x20 && c < 0x7F && c != '"' && c != '\\')
+        addr.push_back(char(c));  // no spaces, quotes or backslashes: the toml line stays valid
+    if (addr.empty() || addr == old)
+      return;
+    s.choices = {Q(addr, addr)};
+    s.value = 0;
+    s.running = -1;
+    s.dirty = true;
+    REXLOG_INFO("game menu: online server \"{}\" (from the next start)", addr);
+    return;
+  }
   if (s.key == kResetKey) {
     for (auto& player : controls_)
       if (&player.back() == &s)
@@ -1122,6 +1273,8 @@ void GameMenuDialog::Save() {
   };
   for (Setting& s : settings_)
     collect(s);
+  for (Setting& s : profile_)
+    collect(s);
   for (auto& player : controls_)
     for (Setting& s : player)
       collect(s);
@@ -1152,6 +1305,8 @@ bool GameMenuDialog::AnyButtonDown() const {
 int GameMenuDialog::RowCount() const {
   if (tab_ == kSettings)
     return int(settings_.size());
+  if (tab_ == kProfile)
+    return int(profile_.size());
   if (tab_ == kAchievements) {
     rex::system::AchievementManager* manager = Achievements();
     return manager ? int(manager->ListAchievements().size()) : 0;
@@ -1217,10 +1372,13 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
       const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
       if (tab_ != kAchievements && tab_ != kTests) {
-        Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
+        Setting& s = tab_ == kSettings  ? settings_[size_t(row)]
+                     : tab_ == kProfile ? profile_[size_t(row)]
+                                        : controls_[tab_ - kP1][size_t(row)];
         // lp3-nx (2026-12-03): an action row (RESTORE DEFAULTS, FACTORY SETTINGS, the controls' reset) answers A only.
         // Left and Right repeat while held: 0.3 s on FACTORY SETTINGS was its two presses.
-        const bool action = IsAction(s);
+        // lp3-nx t73: the GAMERTAG row too (Left/Right held would open the keyboard again as it closes).
+        const bool action = IsAction(s) || IsTextKey(s.key);
         if (!action && Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
           Change(s, -1);
         if ((!action && Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) ||
@@ -1298,6 +1456,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       DrawSettingsRows(settings_, false, 0);
     else if (tab_ == kAchievements)
       DrawAchievements();
+    else if (tab_ == kProfile)  // lp3-nx t73
+      DrawSettingsRows(profile_, false, 0);
     else if (tab_ == kTests)  // lp3-nx (2026-11-28, bench): before the controls' else, which indexes controls_[tab_ - kP1]
       DrawTests();
     else
@@ -1408,7 +1568,8 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
       const float mx = ImGui::GetIO().MousePos.x - p.x;
       if (!IsAction(s) && mx >= value_x && mx < value_x + arrow_w)
         Change(s, -1);
-      else if (mx >= value_x + value_w - arrow_w || (sel && mx >= value_x) || IsAction(s))
+      else if (mx >= value_x + value_w - arrow_w || (sel && mx >= value_x) || IsAction(s) ||
+               IsTextKey(s.key))  // lp3-nx t73: a touch anywhere on the name box opens the keyboard (t84: server)
         Change(s, +1);
       selected = int(i);
     }
@@ -1437,12 +1598,16 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     }
     // The value, between its arrows.
     std::string value;
+    if (s.key == kGamertagKey && !sel)
+      g_gamertag_refused.clear();  // lp3-nx t73: moved away
     if (&s == g_restore_confirm && !sel)
       g_restore_confirm = nullptr;  // lp3-nx (2026-12-02): moved away, the restore is cancelled
     if (&s == g_restore_confirm) {
       value = "PRESS A AGAIN TO CONFIRM";
     } else if (&s == g_restore_done) {
       value = "DONE (SAVED ON CLOSE)";
+    } else if (s.key == kGamertagKey && !g_gamertag_refused.empty()) {
+      value = "NOT VALID: " + g_gamertag_refused;  // lp3-nx t73: Xenia's rule refused it; the old name stays
     } else if (IsAction(s)) {
       value = s.choices[0].label;
     } else if (s.value < 0) {
@@ -1670,7 +1835,7 @@ float GameMenuDialog::FooterHeight(float width) const {
   // on each frame the menu was open, on the UI thread. The key: the width, the sizes, and the helps' count and total
   // length (a language change rebuilds the rows with other texts).
   size_t helps = 0, letters = 1469598103934665603ull;  // `letters`: FNV-1a of every help's text
-  for (const std::vector<Setting>* rows : {&settings_, &controls_[0]})
+  for (const std::vector<Setting>* rows : {&settings_, &controls_[0], &profile_})
     for (const Setting& s : *rows)
       if (!s.help.empty()) {
         ++helps;
@@ -1690,6 +1855,7 @@ float GameMenuDialog::FooterHeight(float width) const {
   };
   taller(settings_);
   taller(controls_[0]);
+  taller(profile_);
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   cached_width = width;
   cached_font = font;
@@ -1713,6 +1879,8 @@ void GameMenuDialog::DrawFooter(float height) {
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
   const std::string* help = HelpOf(tab_, row_, settings_, controls_, &warning);
+  if (tab_ == kProfile && row_[kProfile] >= 0 && row_[kProfile] < int(profile_.size()))  // lp3-nx t73
+    help = &profile_[size_t(row_[kProfile])].help;
   std::string tests_help;  // lp3-nx (2026-11-28, bench): the selected test's help (or why it cannot run)
   if (tab_ == kTests && row_[kTests] >= 0 && row_[kTests] < int(tests_.size())) {
     const lp3::bench::Entry& e = tests_[size_t(row_[kTests])];
@@ -1727,8 +1895,10 @@ void GameMenuDialog::DrawFooter(float height) {
   const char* keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
   // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d: only (R) rows say they need a restart, the others apply live): the *
   // note only while the selected row is a * one.
-  const bool note = tab_ == kSettings && row_[0] >= 0 && row_[0] < int(settings_.size()) &&
-                    settings_[size_t(row_[0])].restart;
+  const bool note = (tab_ == kSettings && row_[0] >= 0 && row_[0] < int(settings_.size()) &&
+                     settings_[size_t(row_[0])].restart) ||
+                    (tab_ == kProfile && row_[kProfile] >= 0 && row_[kProfile] < int(profile_.size()) &&
+                     profile_[size_t(row_[kProfile])].restart);  // lp3-nx t73
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;
   dl->AddText(g_text_font, g_text_size, ImVec2(p.x + width - TextSize(keys).x - font * 0.3f, keys_y), U32(kTextDim),

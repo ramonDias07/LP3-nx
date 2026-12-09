@@ -30,6 +30,12 @@ REXCVAR_DEFINE_BOOL(pokersmash_profile_save_no_throw, true, "Kernel",
                     "build ended with a fast fail (C0000409) inside XamUserWriteProfileSettings 5 minutes into play. "
                     "false: create_directories may throw and fwrite takes whatever OpenFile returned, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// lp3-nx t73: the player's gamertag (the quick menu edits it), with Xenia's rule (profile_manager.cc IsGamertagValid):
+// 1 to 15 characters, a letter first, then letters and digits, single spaces between words. Else "User".
+REXCVAR_DEFINE_STRING(user_gamertag, "User", "Kernel",
+                      "Gamertag (1-15 characters: a letter first, then letters, digits and single spaces). Read at "
+                      "start; shown to other players online")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pokersmash_profile_settings_lock, true, "Kernel",
                     "The profile's settings map and list behind one lock (AddSetting and GetSetting, the only two "
                     "that touch them): XamUserWriteProfileSettings may run on one game thread while another reads a "
@@ -41,6 +47,21 @@ namespace system {
 namespace xam {
 
 namespace {
+bool IsGamertagValid(const std::string& t) {  // t73: ^[A-Za-z][A-Za-z0-9]*( [A-Za-z0-9]+)*$, 1-15
+  if (t.empty() || t.size() > 15) return false;
+  auto alpha = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+  auto alnum = [&](char c) { return alpha(c) || (c >= '0' && c <= '9'); };
+  if (!alpha(t[0]) || t.back() == ' ') return false;
+  for (size_t i = 1; i < t.size(); ++i) {
+    if (t[i] == ' ') {
+      if (t[i - 1] == ' ') return false;
+    } else if (!alnum(t[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // pokersmash-nx (pokersmash_profile_settings_lock): recursive, since AddSetting saves (SaveSetting) and GetSetting
 // loads (LoadSetting) under it. The lock covers the containers only: a Setting* that GetSetting returned is still the
 // caller's to use, and a later AddSetting of the same id frees it, as before.
@@ -59,6 +80,11 @@ UserProfile::UserProfile() {
   // "You do not have permissions to perform this operation."
   xuid_ = 0xB13EBABEBABEBABE;
   name_ = "User";
+  if (const std::string tag = REXCVAR_GET(user_gamertag); IsGamertagValid(tag)) {
+    name_ = tag;
+  } else {
+    REXSYS_WARN("user_gamertag \"{}\" is not a valid gamertag: \"User\" instead", tag);
+  }
 
   // https://cs.rin.ru/forum/viewtopic.php?f=38&t=60668&hilit=gfwl+live&start=195
   // https://github.com/arkem/py360/blob/master/py360/constants.py

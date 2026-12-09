@@ -177,17 +177,18 @@ def push(src, old):
         if h.hexdigest() != h0:
             sys.exit(f'HASH DIFFERS (local {h0}, back {h.hexdigest()}): nothing renamed')
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M')
-        # lp3-nx (2026-11-28): one reserve NRO on the SD only (the one being replaced); older reserves deleted
+        # lp3-nx (2026-12-04): no reserve NRO on the SD (user: "no need for a reserve on the card"); the new one is
+        # already read back, so the old one and any old reserve are deleted
         for n in names:
             if n.startswith('sd-antigo-') and n.endswith('.nro'):
                 ftp.delete(n)
         if 'lp3-nx.nro' in names:
-            ftp.rename('lp3-nx.nro', f'sd-antigo-{old}-{stamp}.nro')
+            ftp.delete('lp3-nx.nro')
         ftp.rename('lp3-nx_novo.nro', 'lp3-nx.nro')
         ftp.quit()
     finally:
         drop_locks()
-    print(f'on the SD: lp3-nx.nro sha256 {h0} (read back, same); old one: sd-antigo-{old}-{stamp}.nro')
+    print(f'on the SD: lp3-nx.nro sha256 {h0} (read back, same); old one ({old}) deleted')
 
 
 def get(names, dst):

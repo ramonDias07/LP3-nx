@@ -115,6 +115,11 @@ class XSocket : public XObject {
 
   int RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* from,
                uint32_t* from_len);
+
+  // lp3-nx t70: getsockopt / getsockname. GetOption writes a big-endian 4-byte value (SO_ERROR as a Winsock code);
+  // GetName writes the Xbox sockaddr (big-endian port and address, the port the guest bound).
+  X_STATUS GetOption(uint32_t level, uint32_t optname, uint8_t* out_be, uint32_t* optlen);
+  X_STATUS GetName(uint8_t* out, uint32_t* name_len);
   int SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* to, uint32_t to_len);
 
   struct packet {
@@ -133,7 +138,7 @@ class XSocket : public XObject {
   // Switch; see xsocket.cpp). Every call succeeds as it does on a machine with a network and no traffic; a datagram
   // sent to a port another offline socket of the process is bound to is delivered to it.
   bool offline() const { return offline_; }
-  // The Winsock error of the last failed call on an offline socket (the exports' WSAGetLastError).
+  // The Winsock error of the last failed call (offline socket, or since t70 a host socket: errno translated).
   uint32_t last_error() const { return last_error_; }
 
  private:

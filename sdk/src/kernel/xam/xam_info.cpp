@@ -23,6 +23,7 @@
 #include <rex/system/xenumerator.h>
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
+#include "netplay/xlive_api.h"  // lp3-nx t79 netplay
 
 #if REX_PLATFORM_WIN32
 #include <windows.h>
@@ -200,6 +201,10 @@ u32 XamGetSystemVersion_entry() {
   // we pretend to be old we have less to worry with implementing.
   // 0x200A3200
   // 0x20096B00
+  // lp3-nx t79: LP3's XSessionGetDetails wrapper (sub_83068878) fails with ERROR_FUNCTION_FAILED when this is below
+  // 0x200CE900, so the host never read its session id, QoS stats went out for session 0 and the game never accepted
+  // the PC's join (t72-t78). With netplay on, answer like the Xenia netplay fork: 2.0.17559.0 packed.
+  if (netplay::Enabled()) return 0x20449700;
   return 0;
 }
 

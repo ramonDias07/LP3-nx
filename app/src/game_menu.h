@@ -82,7 +82,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
  private:
   enum class State { kClosed, kOpening, kOpen, kClosing };
   // lp3-nx (2026-11-28, bench): a 7th tab, Tests (the in-game A/B bench, docs/diag/bench-recipe.md).
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTests, kTabCount };
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTests, kProfile, kTabCount };  // lp3-nx t73: kProfile last (the indices above stay)
 
   void Open();
   void BeginClose();
@@ -115,6 +115,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   int row_[kTabCount] = {};
   bool scroll_to_row_ = false;
   std::vector<Setting> settings_;
+  std::vector<Setting> profile_;  // lp3-nx t73: the PROFILE tab (gamertag, online XUID)
   std::vector<Setting> controls_[4];
   std::vector<lp3::bench::Entry> tests_;  // lp3-nx (2026-11-28, bench): the Tests tab's rows
   std::string tests_error_;
