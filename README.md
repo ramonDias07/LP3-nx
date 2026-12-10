@@ -37,6 +37,9 @@ você gosta deste port, apoie as versões oficiais.
   sobre o reNut.
 - **StevensND** pelo [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), de onde vem a camada Horizon do SDK usada pela
   base, e pela recomendação de usar a renut_nx_ultimate_base.
+- **AdrianCassar** pelo [Xenia Canary Netplay](https://github.com/AdrianCassar/xenia-canary) e pelo servidor de salas
+  [Xenia-WebServices](https://github.com/AdrianCassar/Xenia-WebServices), base do multiplayer online.
+- **Thomas Bernard** pelo [miniupnpc](https://github.com/miniupnp/miniupnp) (licença BSD), usado para abrir as portas no roteador por UPnP.
 - **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e **hedge-dev** pelo
   [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
 - **Ferramentas do instalador:** [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
