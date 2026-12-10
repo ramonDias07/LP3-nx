@@ -12,6 +12,40 @@ versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx
 
 [Download v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
 
+## Créditos e referências
+
+**Como eu trabalho:** na verdade sou mais um Dr. Frankenstein. Pego técnicas e partes de vários ports, encaixo e crio o que ainda falta para cada jogo rodar. Os maiores ganhos vêm de quem cria do zero: **ChanseyIsTheBest** (a base renut_nx, por trás de quase todos os ports novos de 360) e **StevensND** (NFSMW-NX, LM-NX, Gears-NX e anos de mods e patches de 60 fps para Switch). Sem eles, quase nada aqui rodaria tão bem, nem chegaria aqui tão rápido. Obrigado! Este port é feito sobre a renut_nx_ultimate_base do ChanseyIsTheBest, com a camada Horizon do SDK que veio do NFSMW-NX do StevensND.
+
+> **How I work:** honestly, I'm more of a Dr. Frankenstein. I take techniques and pieces from many ports, fit them together, and create whatever is still missing for each game to run. The biggest gains come from people who build things from scratch: **ChanseyIsTheBest** (the renut_nx base behind almost all the new 360 ports) and **StevensND** (NFSMW-NX, LM-NX, Gears-NX, and years of Switch mods and 60 fps patches). Without them, almost nothing here would run as well as it does, or get here so fast. Thank you! This port is built on ChanseyIsTheBest's renut_nx_ultimate_base, with the Horizon SDK layer from StevensND's NFSMW-NX.
+
+### Jogo original
+
+- **Lost Planet 3** foi desenvolvido pela **Spark Unlimited** e publicado pela **Capcom** (2013). O jogo usa a
+  **Unreal Engine 3** da **Epic Games**.
+
+O jogo, os personagens, a arte, a música, as vozes e o design pertencem a essas empresas e às equipes que os criaram. Se
+você gosta deste port, apoie as versões oficiais.
+
+### Port e ferramentas
+
+- **ChanseyIsTheBest** pela [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), a base
+  deste port, e pelo [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx). A base reúne as correções e otimizações
+  de vários ports (Banjo, Kameo, Halo 3, Viva Piñata, Ridge Racer 6, Sonic & All-Stars Racing Transformed, Blur,
+  Dishonored e outros).
+- **masterspike52** pelo [reNut](https://github.com/masterspike52/reNut), o renderizador no nível do Direct3D.
+- **BanhMi93P** pelo [deadpool-nx](https://github.com/BanhMi93P/deadpool-nx), referência de port de Unreal Engine 3
+  sobre o reNut.
+- **StevensND** pelo [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), de onde vem a camada Horizon do SDK usada pela
+  base, e pela recomendação de usar a renut_nx_ultimate_base.
+- **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e **hedge-dev** pelo
+  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
+- **Ferramentas do instalador:** [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
+  [uam](https://github.com/devkitPro/uam), [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler),
+  [zstd](https://github.com/facebook/zstd), [xxHash](https://github.com/Cyan4973/xxHash),
+  [libmspack](https://github.com/kyz/libmspack) e [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
+
+Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Instalação
 
 A [release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3) tem dois arquivos:
@@ -84,36 +118,6 @@ tela, e anexe os logs (veja "Relatar um bug" acima) e, se tiver, uma captura `L3
 [Issues](https://github.com/ramonDias07/LP3-nx/issues)
 
 Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositório.
-
-## Créditos e referências
-
-### Jogo original
-
-- **Lost Planet 3** foi desenvolvido pela **Spark Unlimited** e publicado pela **Capcom** (2013). O jogo usa a
-  **Unreal Engine 3** da **Epic Games**.
-
-O jogo, os personagens, a arte, a música, as vozes e o design pertencem a essas empresas e às equipes que os criaram. Se
-você gosta deste port, apoie as versões oficiais.
-
-### Port e ferramentas
-
-- **ChanseyIsTheBest** pela [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), a base
-  deste port, e pelo [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx). A base reúne as correções e otimizações
-  de vários ports (Banjo, Kameo, Halo 3, Viva Piñata, Ridge Racer 6, Sonic & All-Stars Racing Transformed, Blur,
-  Dishonored e outros).
-- **masterspike52** pelo [reNut](https://github.com/masterspike52/reNut), o renderizador no nível do Direct3D.
-- **BanhMi93P** pelo [deadpool-nx](https://github.com/BanhMi93P/deadpool-nx), referência de port de Unreal Engine 3
-  sobre o reNut.
-- **StevensND** pelo [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), de onde vem a camada Horizon do SDK usada pela
-  base, e pela recomendação de usar a renut_nx_ultimate_base.
-- **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e **hedge-dev** pelo
-  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
-- **Ferramentas do instalador:** [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
-  [uam](https://github.com/devkitPro/uam), [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler),
-  [zstd](https://github.com/facebook/zstd), [xxHash](https://github.com/Cyan4973/xxHash),
-  [libmspack](https://github.com/kyz/libmspack) e [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
-
-Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## English overview
 
