@@ -5,12 +5,13 @@ o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um renderizad
 versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Versão 0.3 lançada: [baixar a release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3).** Multiplayer online
-> experimental pelo servidor do Xenia Canary Netplay (leia os requisitos na página da release). NRO pronto + instalador para
-> Windows que gera os dados e os shaders a partir do seu disco. Quem já tem a v0.2 troca o `lp3-nx.nro` e o `lp3_padrao.toml`. Testado até aqui:
+> **Versão 0.4 lançada: [baixar a release v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4).** Novo: chinês
+> simplificado completo (download à parte, `chinese.dat`), mira por giroscópio, menu do port por assunto, boost também por queda de
+> FPS e correção das listras roxas/congelamentos. O instalador continua o da v0.3. Quem já tem a v0.3 troca o `lp3-nx.nro` e o
+> `lp3_padrao.toml`. Multiplayer online experimental pelo servidor do Xenia Canary Netplay desde a v0.3. Testado até aqui:
 > as missões iniciais foram jogadas do começo até a área da caverna do Diaz; as missões seguintes ainda não foram testadas.
 
-[Download v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
+[Download v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
 
 ## Créditos e referências
 
@@ -39,6 +40,8 @@ você gosta deste port, apoie as versões oficiais.
   base, e pela recomendação de usar a renut_nx_ultimate_base.
 - **AdrianCassar** pelo [Xenia Canary Netplay](https://github.com/AdrianCassar/xenia-canary) e pelo servidor de salas
   [Xenia-WebServices](https://github.com/AdrianCassar/Xenia-WebServices), base do multiplayer online.
+- **3DM** pela tradução chinesa do Lost Planet 3 (o que faltava foi traduzido para este port), e a fonte
+  [Noto Sans SC](https://github.com/notofonts/noto-cjk) (SIL Open Font License).
 - **Thomas Bernard** pelo [miniupnpc](https://github.com/miniupnp/miniupnp) (licença BSD), usado para abrir as portas no roteador por UPnP.
 - **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e **hedge-dev** pelo
   [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
@@ -51,14 +54,16 @@ Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](
 
 ## Instalação
 
-A [release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3) tem dois arquivos:
+A [release v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4) tem o port e o chinês; o instalador continua o da
+[release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3):
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `lp3-nx-v0.3.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e CHANGES.txt. |
+| `lp3-nx-v0.4.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e CHANGES.txt. |
+| `lp3-nx-chinese-v0.4.zip` | `switch/lp3-nx/chinese.dat`: texto e fonte do chinês simplificado. Opcional; depois escolha "Chinese 中文" em LANGUAGE. |
 | `lp3-nx-installer-v0.3.zip` | Instalador para Windows (`portsetup.exe`), com a lista de shaders maior (33977). Não precisa de Python nem de compilar. |
 
-1. Copie a pasta `switch` do `lp3-nx-v0.3.zip` para a raiz do cartão SD.
+1. Copie a pasta `switch` do `lp3-nx-v0.4.zip` (e, se quiser chinês, a do `lp3-nx-chinese-v0.4.zip`) para a raiz do cartão SD.
 2. No PC (Windows 10/11 x64, ~25 GB livres, 8 GB de RAM), rode o `portsetup.exe` com o seu próprio dump do disco de Xbox
    360 (sem title update). Ele gera os arquivos do jogo e os caches de shaders (`shaders_all.pak`, `deko3d_shaders.bin`).
    Leva cerca de 3 a 4 horas. Os passos estão no `README.txt` do instalador.
@@ -66,7 +71,8 @@ A [release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3) tem do
 4. Abra o `lp3-nx.nro` (de preferência por um forwarder).
 
 **Menu do port:** `+` e `−` juntos. Resolução (portátil/dock), resolução dinâmica, SMAA, botões no layout do Xbox, limite
-de 30/60 FPS, contador de FPS, boost de CPU/GPU e aviso de compilação de shaders. **RESTORE
+de 30/60 FPS, contador de FPS, boost de CPU/GPU, idioma, vibração, mira por giroscópio e aviso de compilação de shaders, separados
+por assunto. **RESTORE
 DEFAULTS** volta para o `lp3_padrao.toml` (a configuração recomendada) e **FACTORY SETTINGS** para os valores de fábrica;
 os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
 
@@ -76,7 +82,7 @@ os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
 
 ## Estado do port
 
-| Área | Estado (v0.3) |
+| Área | Estado (v0.4) |
 | --- | --- |
 | Progresso | Missões iniciais (local do acidente, primeiras missões da base e dos postos) até a área da caverna do Diaz. As missões seguintes ainda não foram testadas. |
 | Desempenho | No modo portátil, com o `lp3.toml` da release (limite de 30 FPS): gameplay quase sempre a 30 FPS, com quedas para ~27 em cenas com muitas explosões e luzes. Os menus podem ficar um pouco abaixo de 30. O modo dock ainda não foi bem testado. Não precisa de overclock: quando o jogo fica pesado, o port sobe por pouco tempo a CPU (1428 MHz) e a GPU (614 MHz) e depois volta ao clock que estava em uso. Os valores do boost podem ser mudados no menu do port. |
@@ -128,11 +134,12 @@ Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositór
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
 the reNut Direct3D-level renderer on deko3d).
 
-**Version 0.3 is out: [download the v0.3 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3).** New: experimental
-online multiplayer over Xenia Canary Netplay's server (read the requirements on the release page). If you have v0.2, replace
-`lp3-nx.nro` and `lp3_padrao.toml`. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
+**Version 0.4 is out: [download the v0.4 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4).** New: full
+Chinese (Simplified) as a separate download (`chinese.dat`), gyro aiming, port menu by subject, clock boost on FPS drops and a
+fix for purple stripes/freezes. The installer is still the v0.3 one. If you have v0.3, replace `lp3-nx.nro` and `lp3_padrao.toml`.
+Experimental online multiplayer over Xenia Canary Netplay's server since v0.3. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
 
-**Install:** copy the `switch` folder from `lp3-nx-v0.3.zip` to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
+**Install:** copy the `switch` folder from `lp3-nx-v0.4.zip` (plus `lp3-nx-chinese-v0.4.zip` for Chinese) to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
 8 GB RAM), run `portsetup.exe` from `lp3-nx-installer-v0.3.zip` with your own Xbox 360 disc dump (no title update). It
 builds the game files and the shader caches in about 3–4 hours; copy its `switch` folder to the SD too, merging folders.
 Start `lp3-nx.nro` (a forwarder is recommended). No Python or building needed.
