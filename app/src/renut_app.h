@@ -39,6 +39,10 @@
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
 }
+#include <filesystem>
+namespace lp3_zh {
+void Install(const std::filesystem::path& package);  // lp3-nx (2026-12-10, t88 zh): src/lp3_zh.cpp
+}
 #include "native/nfsmw_nativo_captura.h"
 #if !REX_PLATFORM_SWITCH
 #include "profiler/nfsmw_perfil_pc.h"
@@ -388,6 +392,8 @@ public:
             }
         }
         renut::dlc::SetUserDataRoot(paths.user_data_root);  // the folder the DLC installer checks for installed ones
+        // lp3-nx (2026-12-10, t88 zh): chinese.dat and zh/ live next to the NRO (sdmc:/switch/lp3-nx/ on the Switch).
+        lp3_zh::Install(rex::filesystem::GetExecutableFolder());
     }
 
 #if !REX_PLATFORM_SWITCH

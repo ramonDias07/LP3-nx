@@ -108,9 +108,10 @@ extern "C" size_t RexLogUnwrittenTail(char* out, size_t cap);  // logging.cpp (l
 #define REX_EXC_DUMP 0x400  /* the dump takes 0x340 -> shift of 10 */
 
 extern "C" {
-alignas(16) uint8_t g_rex_exc_stacks[REX_EXC_SLOTS][REX_EXC_STACK];
-alignas(16) uint8_t g_rex_exc_dumped[REX_EXC_SLOTS][REX_EXC_DUMP];
-alignas(16) uint32_t g_rex_exc_busy[REX_EXC_SLOTS];
+/* used: only the inline asm below references these; with LTO + PGO the compiler dropped them (t88 link) */
+__attribute__((used)) alignas(16) uint8_t g_rex_exc_stacks[REX_EXC_SLOTS][REX_EXC_STACK];
+__attribute__((used)) alignas(16) uint8_t g_rex_exc_dumped[REX_EXC_SLOTS][REX_EXC_DUMP];
+__attribute__((used)) alignas(16) uint32_t g_rex_exc_busy[REX_EXC_SLOTS];
 /*
  * NEON across the user exception windows.
  *
@@ -126,8 +127,8 @@ alignas(16) uint32_t g_rex_exc_busy[REX_EXC_SLOTS];
  * and the resume branch reloads NEON from the dump copy right before svcReturnFromException. That
  * narrows both windows to a few instructions; RexSwitchNeonProbe measures the effect.
  */
-alignas(16) uint8_t g_rex_exc_neon_tmp[512];
-uint32_t g_rex_exc_neon_fix = 1;
+__attribute__((used)) alignas(16) uint8_t g_rex_exc_neon_tmp[512];
+__attribute__((used)) uint32_t g_rex_exc_neon_fix = 1;
 
 /*
  * Set by the guest memory layer (xmemory.cpp). Called from the fault handler, in normal mode, when a
@@ -1161,7 +1162,7 @@ extern "C" void RexSwitchNeonProbe(void) {
  * ExceptionHandler::Install, which the MMIO handler references strongly, so the whole object comes
  * in. If it is ever split out, it has to go directly into the executable, like runtime_switch.cpp.
  */
-extern "C" void __libnx_exception_handler(ThreadExceptionDump* ctx) {
+extern "C" __attribute__((used)) void __libnx_exception_handler(ThreadExceptionDump* ctx) {  // used: called from the asm entry
   rex::arch::HandleSwitchException(ctx);
 }
 

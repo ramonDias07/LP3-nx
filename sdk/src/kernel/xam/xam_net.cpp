@@ -222,6 +222,20 @@ u32 NetDll_XNetStartup_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params) {
   return 0;
 }
 
+// lp3-nx (12/12, from lp2-nx t50): XNetStartupEx was a bare stub: REX_STUB leaves r3 as the caller argument, a nonzero
+// "error". LP3 calls it twice per boot. As Xenia Canary Netplay: the same as XNetStartup.
+u32 NetDll_XNetStartupEx_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params, u32 version_req) {
+  (void)version_req;
+  return NetDll_XNetStartup_entry(caller, params);
+}
+
+// lp3-nx (from lp2-nx t50): also a bare stub before (garbage r3, port never written). Xenia Canary Netplay gives 3074.
+u32 NetDll_XNetGetSystemLinkPort_entry(u32 caller, mapped_u16 port) {
+  (void)caller;
+  if (port) *port = 3074;
+  return X_ERROR_SUCCESS;
+}
+
 u32 NetDll_XNetCleanup_entry(u32 caller, mapped_void params) {
   auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   // auto xnet = xam->xnet();
@@ -321,6 +335,13 @@ u32 NetDll_WSAStartup_entry(u32 caller, u16 version, ppc_ptr_t<X_WSADATA> data_p
   */
 
   return ret;
+}
+
+// lp3-nx (12/12, from lp2-nx t51, proven there: the stub broke the profile/save with netplay on): WSAStartupEx was a
+// bare stub (garbage r3 back). Xenia Canary Netplay: WSAStartupEx = WSAStartup.
+u32 NetDll_WSAStartupEx_entry(u32 caller, u16 version, ppc_ptr_t<X_WSADATA> data_ptr, u32 version_req) {
+  (void)version_req;
+  return NetDll_WSAStartup_entry(caller, version, data_ptr);
 }
 
 u32 NetDll_WSACleanup_entry(u32 caller) {
@@ -1547,7 +1568,7 @@ REX_EXPORT_STUB(__imp__NetDll_WSAEventSelect);
 REX_EXPORT_STUB(__imp__NetDll_WSAGetOverlappedResult);
 REX_EXPORT_STUB(__imp__NetDll_WSARecv);
 REX_EXPORT_STUB(__imp__NetDll_WSASend);
-REX_EXPORT_STUB(__imp__NetDll_WSAStartupEx);
+REX_EXPORT(__imp__NetDll_WSAStartupEx, rex::kernel::xam::NetDll_WSAStartupEx_entry)
 REX_EXPORT_STUB(__imp__NetDll_XHttpCloseHandle);
 REX_EXPORT_STUB(__imp__NetDll_XHttpConnect);
 REX_EXPORT_STUB(__imp__NetDll_XHttpCrackUrl);
@@ -1578,7 +1599,7 @@ REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseLookup);
 REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseRelease);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetBroadcastVersionStatus);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetConnectStatus);
-REX_EXPORT_STUB(__imp__NetDll_XNetGetSystemLinkPort);
+REX_EXPORT(__imp__NetDll_XNetGetSystemLinkPort, rex::kernel::xam::NetDll_XNetGetSystemLinkPort_entry)
 REX_EXPORT_STUB(__imp__NetDll_XNetGetXnAddrPlatform);
 REX_EXPORT_STUB(__imp__NetDll_XNetInAddrToServer);
 REX_EXPORT(__imp__NetDll_XNetQosGetListenStats, rex::kernel::xam::NetDll_XNetQosGetListenStats_entry)
@@ -1587,7 +1608,7 @@ REX_EXPORT(__imp__NetDll_XNetRegisterKey, rex::kernel::xam::NetDll_XNetRegisterK
 REX_EXPORT_STUB(__imp__NetDll_XNetReplaceKey);
 REX_EXPORT_STUB(__imp__NetDll_XNetServerToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetSetOpt);
-REX_EXPORT_STUB(__imp__NetDll_XNetStartupEx);
+REX_EXPORT(__imp__NetDll_XNetStartupEx, rex::kernel::xam::NetDll_XNetStartupEx_entry)
 REX_EXPORT_STUB(__imp__NetDll_XNetTsAddrToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterInAddr);
 REX_EXPORT(__imp__NetDll_XNetUnregisterKey, rex::kernel::xam::NetDll_XNetUnregisterKey_entry)

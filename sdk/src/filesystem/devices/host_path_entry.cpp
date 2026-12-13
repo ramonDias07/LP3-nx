@@ -16,6 +16,7 @@
 #include <rex/filesystem.h>
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/overlay.h>
 #include <rex/filesystem/lz4_blocks.h>
 #include <rex/filesystem/opus_pcm.h>
 #include <rex/filesystem/sfd_hevc.h>
@@ -316,6 +317,49 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
   return entry;
 }
 
+// lp3-nx (2026-12-10, t88 zh): see host_path_entry.h. Set by the app (lp3_zh::Install) before the game runs.
+HostPathRedirect g_host_path_redirect = nullptr;
+
+void HostPathEntry::ResolveRedirect() {
+  if (redirect_state_.load(std::memory_order_acquire) != 0) {
+    return;
+  }
+  // One lock for every entry: only each file's first open comes here, and the callback may build the file it
+  // serves (lp3_zh: about a second, once); a second open of the same file waits for that answer.
+  static std::mutex* const mutex = new std::mutex();
+  std::lock_guard<std::mutex> lock(*mutex);
+  if (redirect_state_.load(std::memory_order_relaxed) != 0) {
+    return;
+  }
+  uint8_t state = 1;
+  const HostPathRedirect redirect = g_host_path_redirect;
+  if (redirect && !packed() && !(attributes_ & kFileAttributeDirectory)) {
+    std::filesystem::path out;
+    if (redirect(path(), host_path_, &out)) {
+      rex::filesystem::FileInfo info;
+      // lp3-nx (2026-12-12, t91 zh): a .zhov stands for a file of its header's size (rex/filesystem/overlay.h).
+      const bool overlay = HasOverlaySuffix(rex::path_to_utf8(out.filename()));
+      uint64_t overlay_size = 0;
+      if (overlay && !ReadOverlaySize(out, &overlay_size)) {
+        REXFS_WARN("[LP3 zh] {}: {} is not a valid .zhov; the disc's file is read", path(), rex::path_to_utf8(out));
+      } else if (rex::filesystem::GetInfo(out, &info) && info.type == rex::filesystem::FileInfo::Type::kFile) {
+        if (overlay) info.total_size = size_t(overlay_size);
+        REXFS_INFO("[LP3 zh] {} is served from {} ({} bytes; the disc's file is {} bytes)", path(),
+                   rex::path_to_utf8(out), uint64_t(info.total_size), uint64_t(size_));
+        redirect_path_ = out;
+        size_ = info.total_size;
+        allocation_size_ = rex::round_up(info.total_size, device_->bytes_per_sector());
+        overlay_ = overlay;
+        state = 2;
+      } else {
+        REXFS_WARN("[LP3 zh] {}: the redirect target {} is missing; the disc's file is read", path(),
+                   rex::path_to_utf8(out));
+      }
+    }
+  }
+  redirect_state_.store(state, std::memory_order_release);
+}
+
 X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
   if (is_read_only() &&
       (desired_access & (FileAccess::kFileWriteData | FileAccess::kFileAppendData))) {
@@ -348,6 +392,16 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
     return X_STATUS_ACCESS_DENIED;
   }
 
+  // lp3-nx (2026-12-10, t88 zh): the first read-only open asks g_host_path_redirect; a redirected file is never
+  // written (it is the port's, not the game's).
+  const bool wants_write = (desired_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
+                                              FileAccess::kFileAppendData | FileAccess::kGenericAll)) != 0;
+  if (!wants_write) {
+    ResolveRedirect();
+  } else if (redirected()) {
+    return X_STATUS_ACCESS_DENIED;
+  }
+
   // A read handle the startup preload thread opened ahead of the guest (read-only access only).
   std::unique_ptr<rex::filesystem::FileHandle> file_handle;
   if (is_read_only() && !(desired_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
@@ -358,11 +412,14 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
       *out_file = new HostPathFile(desired_access, this, std::move(file_handle));
       return X_STATUS_SUCCESS;
     }
-    file_handle = startup_trace::TakePreopened(static_cast<HostPathDevice*>(device_), path());
+    // lp3-nx (t88 zh): the preload thread opened the disc's file, not the redirected one.
+    if (!redirected()) {
+      file_handle = startup_trace::TakePreopened(static_cast<HostPathDevice*>(device_), path());
+    }
   }
   if (!file_handle) {
     file_handle = rex::filesystem::FileHandle::OpenExisting(
-        host_path_, desired_access, static_cast<HostPathDevice*>(device_)->allow_share_delete());
+        open_path(), desired_access, static_cast<HostPathDevice*>(device_)->allow_share_delete());
   }
   // culdcept-nx (2026-11-20, filesystem_keep_open): an open that fails while handles are parked gives them all up and is
   // tried once more, on any device (game data or saves): whatever limit the system puts on open files, the parked
@@ -370,7 +427,7 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
   if (!file_handle) {
     if (const size_t dropped = DropAllParked()) {
       file_handle = rex::filesystem::FileHandle::OpenExisting(
-          host_path_, desired_access, static_cast<HostPathDevice*>(device_)->allow_share_delete());
+          open_path(), desired_access, static_cast<HostPathDevice*>(device_)->allow_share_delete());
       if (g_keep_retries.fetch_add(1, std::memory_order_relaxed) < 20)
         REXFS_WARN("[io] keep-open: opening '{}' failed with {} handles parked; all closed, opened again: {}",
                    rex::path_to_utf8(host_path_), dropped, file_handle ? "opened" : "failed again");
@@ -380,7 +437,12 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
     // TODO(benvanik): pick correct response.
     return X_STATUS_NO_SUCH_FILE;
   }
-  if (lz4_blocks_) {
+  if (overlay_) {  // lp3-nx (t91 zh): the unchanged bytes come from the disc's file
+    file_handle = OpenOverlay(std::move(file_handle), host_path_);  // logs why when it does not match
+    if (!file_handle) {
+      return X_STATUS_NO_SUCH_FILE;
+    }
+  } else if (lz4_blocks_) {
     file_handle = OpenLz4Blocks(std::move(file_handle));  // logs why when it is not a valid .lz4b file
     if (!file_handle) {
       return X_STATUS_NO_SUCH_FILE;
@@ -415,7 +477,7 @@ std::unique_ptr<memory::MappedMemory> HostPathEntry::OpenMapped(memory::MappedMe
   if (packed()) {
     return nullptr;  // rr6-nx: the host file is the packed one
   }
-  return memory::MappedMemory::Open(host_path_, mode, offset, length);
+  return memory::MappedMemory::Open(open_path(), mode, offset, length);  // lp3-nx (t88 zh): or the redirected one
 }
 
 bool HostPathEntry::Truncate() {
@@ -498,11 +560,18 @@ X_STATUS HostPathEntry::RenameEntryInternal(const std::vector<std::string_view>&
 
 void HostPathEntry::update() {
   rex::filesystem::FileInfo file_info;
-  if (!rex::filesystem::GetInfo(host_path_, &file_info)) {
+  // lp3-nx (2026-12-10, t88 zh): a redirected file keeps the redirected file's size.
+  if (!rex::filesystem::GetInfo(open_path(), &file_info)) {
     return;
   }
   if (file_info.type == rex::filesystem::FileInfo::Type::kFile) {
-    if (lz4_blocks_) {  // rr6-nx: the size of the file it holds
+    if (overlay_) {  // lp3-nx (t91 zh): the size the .zhov stands for
+      uint64_t size = 0;
+      if (!ReadOverlaySize(redirect_path_, &size)) {
+        return;
+      }
+      file_info.total_size = size_t(size);
+    } else if (lz4_blocks_) {  // rr6-nx: the size of the file it holds
       uint64_t size = 0;
       if (!ReadLz4BlocksSize(host_path_, &size)) {
         return;

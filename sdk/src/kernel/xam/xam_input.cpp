@@ -49,6 +49,10 @@ using rex::input::X_INPUT_VIBRATION;
 constexpr uint32_t XINPUT_FLAG_GAMEPAD = 0x01;
 constexpr uint32_t XINPUT_FLAG_ANY_USER = 1 << 30;
 
+// lp3-nx (2026-12-11, gyro aiming as in gears-nx): called after each successful XamInputGetState on the game's input
+// thread, with the guest state it may change (lp3_gyro.cpp adds the motion to the right stick).
+void (*g_after_input_state)(uint32_t user, X_INPUT_STATE* state) = nullptr;
+
 rex::input::InputSystem* input_system() {
   return static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
 }
@@ -182,6 +186,8 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
     if (r != X_ERROR_SUCCESS && input_state && REXCVAR_GET(xam_input_clear_disconnected)) {
       std::memset(input_state, 0, sizeof(X_INPUT_STATE));
     }
+    if (r == X_ERROR_SUCCESS && input_state && g_after_input_state)
+      g_after_input_state(actual_user_index, input_state);
     return r;
   }
   // peggle2-nx (input_diag_users): [user][0] calls, [1] connected, [2] something held; user 4 = any.
@@ -192,6 +198,8 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
   if (result != X_ERROR_SUCCESS && input_state && REXCVAR_GET(xam_input_clear_disconnected)) {
     std::memset(input_state, 0, sizeof(X_INPUT_STATE));
   }
+  if (result == X_ERROR_SUCCESS && input_state && g_after_input_state)
+    g_after_input_state(actual_user_index, input_state);
   counts[slot][0].fetch_add(1, std::memory_order_relaxed);
   if (result == X_ERROR_SUCCESS) {
     counts[slot][1].fetch_add(1, std::memory_order_relaxed);

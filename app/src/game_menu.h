@@ -74,6 +74,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
     int default_choice = 0;
     std::string custom;            // the raw value when value is -1
     bool dirty = false;
+    int page = 0;                  // lp3-nx t91: the tab it shows in (0 SETTINGS, 1 INPUT, 2 SYSTEM, 3 MENU; PageOfKey)
   };
 
  protected:
@@ -82,7 +83,9 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
  private:
   enum class State { kClosed, kOpening, kOpen, kClosing };
   // lp3-nx (2026-11-28, bench): a 7th tab, Tests (the in-game A/B bench, docs/diag/bench-recipe.md).
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTests, kProfile, kTabCount };  // lp3-nx t73: kProfile last (the indices above stay)
+  // lp3-nx t91 (2026-12-12, modelo-menu-port 1.1, the XMOW order): the topic tabs kInput, kSystem, kMenuLook take rows of
+  // settings_ (Setting::page); the order on screen is kTabOrder (game_menu.cpp), Tests last; the indices stay.
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kTests, kProfile, kInput, kSystem, kMenuLook, kTabCount };
 
   void Open();
   void BeginClose();
@@ -97,8 +100,12 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   int RowCount() const;
 
   void DrawTabs(float width);
-  void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
+  void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player,
+                        const std::vector<size_t>* only = nullptr);  // lp3-nx t91: only these rows (a topic tab)
+  std::vector<size_t> PageRows(int tab) const;  // lp3-nx t91: settings_'s rows of a settings tab (empty: not one)
+  Setting* SelectedSetting();                   // lp3-nx t91: the chosen row of the settings / profile tabs, or null
   void DrawAchievements();
+  bool ach_card_ = false;  // lp3-nx (2026-12-10, t88): the Achievements tab shows the selected one's detail card (A opens, B back)
   void DrawTests();        // lp3-nx (2026-11-28, bench)
   void ReloadTests();      // lp3-nx (2026-11-28, bench): lp3_bench.toml beside the config file, read each time
   void DrawFooter(float height);

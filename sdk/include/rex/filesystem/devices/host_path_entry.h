@@ -11,8 +11,11 @@
 
 #pragma once
 
+#include <atomic>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <rex/filesystem.h>
 #include <rex/filesystem/entry.h>
@@ -20,6 +23,16 @@
 namespace rex::filesystem {
 
 class HostPathDevice;
+
+/*
+ * lp3-nx (2026-12-10, t88 zh): LP2's g_host_path_redirect, asked at the FIRST read-only open of a plain file instead
+ * of when the tree is built (LP3's Chinese Coalesced needs the AES key from the game's loaded image, which only
+ * exists after the VFS tree). Given the file's guest path (as Entry::path()) and its host path, true and *out = the
+ * host file the guest reads instead (its size becomes the entry's). Asked once per entry; the answer stays.
+ */
+using HostPathRedirect = bool (*)(std::string_view guest_path, const std::filesystem::path& host_path,
+                                  std::filesystem::path* out);
+extern HostPathRedirect g_host_path_redirect;
 
 class HostPathEntry : public Entry {
  public:
@@ -58,7 +71,8 @@ class HostPathEntry : public Entry {
   // H.265), shown as NAME with that file's size; opened through OpenSfdHevc, never mapped or written.
   bool sfd_hevc() const { return sfd_hevc_; }
   // Any of them: the guest's file is made from the host's one (read only, not mapped, its size the one it stands for).
-  bool packed() const { return lz4_blocks_ || xmo_ || xmop_ || opus_pcm_ || sfd_hevc_; }
+  // lp3-nx (2026-12-12, t91 zh): or the redirect target is a .zhov (rex/filesystem/overlay.h).
+  bool packed() const { return lz4_blocks_ || xmo_ || xmop_ || opus_pcm_ || sfd_hevc_ || overlay_; }
   // Port 264: those flags as IndexHint's kinds.
   uint8_t index_kinds() const {
     return uint8_t((lz4_blocks_ ? kIndexLz4Blocks : 0) | (xmo_ ? kIndexXmo : 0) | (xmop_ ? kIndexXmop : 0) |
@@ -67,6 +81,8 @@ class HostPathEntry : public Entry {
   // Port 264: the file's size on the SD (a stand-in's own size, not the size it stands for), which the VFS index
   // compares with the SD's listing.
   uint64_t disk_size() const { return disk_size_; }
+  // lp3-nx (2026-12-10, t88 zh): the guest reads redirect_path_ instead of host_path_ (g_host_path_redirect).
+  bool redirected() const { return redirect_state_.load(std::memory_order_acquire) == 2; }
 
   /*
    * "All the children of this directory are already known."
@@ -124,7 +140,13 @@ class HostPathEntry : public Entry {
   bool xmop_ = false;
   bool opus_pcm_ = false;
   bool sfd_hevc_ = false;
+  bool overlay_ = false;  // lp3-nx (t91 zh): set by ResolveRedirect, before the first open uses it
   uint64_t disk_size_ = 0;
+  // lp3-nx (2026-12-10, t88 zh): 0 = not asked yet, 1 = the disc file, 2 = redirect_path_.
+  void ResolveRedirect();
+  const std::filesystem::path& open_path() const { return redirected() ? redirect_path_ : host_path_; }
+  std::atomic<uint8_t> redirect_state_{0};
+  std::filesystem::path redirect_path_;
 };
 
 }  // namespace rex::filesystem

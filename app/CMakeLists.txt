@@ -228,6 +228,9 @@ set(RENUT_SOURCES
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/katamari_keys.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
+    src/lp3_zh.cpp  # lp3-nx (2026-12-10, t88 zh): Chinese Coalesced_INT.bin from chinese.dat (zh/ next to the NRO)
+    src/lp3_lzxc.cpp  # lp3-nx (2026-12-11, zh T2): LZX compressor for the rebuilt Startup.xxx blocks
+    src/lp3_gyro.cpp  # lp3-nx (2026-12-11): gyro aiming on the right stick (as gears-nx)
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)

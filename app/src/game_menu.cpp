@@ -468,9 +468,11 @@ struct UserDefault {
 };
 constexpr UserDefault kUserDefaults[] = {
     {"banjo_renut_render_height_handheld", "540"}, {"banjo_renut_dynamic_resolution_handheld", "false"},
-    {"banjo_renut_dynamic_resolution_docked", "false"}, {"banjo_renut_smaa", "false"}, {"input_xbox_layout", "false"},
-    {"frame_cap", "30"}, {"lp3_show_fps", "true"}, {"lp3_cpu_boost_mhz", "1785"}, {"lp3_gpu_boost_mhz", "614"},
+    {"banjo_renut_render_height_docked", "1080"}, {"banjo_renut_dynamic_resolution_docked", "false"}, {"banjo_renut_smaa", "false"},
+    {"input_xbox_layout", "false"},
+    {"frame_cap", "30"}, {"lp3_show_fps", "true"}, {"lp3_cpu_boost_mhz", "1428"}, {"lp3_gpu_boost_mhz", "614"},
     {"banjo_deko3d_compile_wait_boost", "false"},
+    {"lp3_ue3_downsample_translucency", "-1"},  // lp3-nx (2026-12-10, t88): LOW-RES PARTICLES off = clean smoke
 };
 const char* UserDefaultOf(const std::string& key) {
   for (const UserDefault& u : kUserDefaults)
@@ -629,9 +631,16 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   };
   auto on_off = [] { return OnOff(); };  // lp3-nx (2026-11-29, t50): English ON / OFF (was Tr(C_ON) / Tr(C_OFF))
   // The languages by their own names (the file's value in English).
+  // lp3-nx t89 (2026-12-10, the user: "as LP2"): only the languages the disc has (Xbox360TOC_*: English, French,
+  // German, Italian, Spanish, Japanese, Polish, Russian, Portuguese) and one row "Chinese 中文" (chinese.dat), so the
+  // Chinese row is plain to see; no Korean nor Chinese (Traditional).
   std::vector<Choice> languages = {Q(Tr(C_SYSTEM), "System")};
-  for (int i = 0; i < kMenuLanguages; ++i)
-    languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
+  for (int i = 0; i < kMenuLanguages; ++i) {
+    const std::string key = kMenuLanguageKeys[i];
+    if (key == "Korean" || key == "Chinese (Traditional)") continue;
+    languages.push_back(key == "Chinese (Simplified)" ? Q("Chinese 中文", key.c_str())
+                                                      : Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
+  }
   add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
   add(T_FRAMERATE, "frame_cap", false, {Q("30 fps", "30"), Q("60 fps", "60"), Q(kOff, "Off")}, 0,  // lp3-nx (t50): OFF
       Tr(H_FRAMERATE));
@@ -651,7 +660,32 @@ std::vector<Setting> MakeSettings(const std::string& file) {
       5, Tr(H_DOCKED));
   add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
       TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
-  add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
+  // lp3-nx (2026-12-10, t88, the user): ONE rumble row (OFF, 25 to 100 %) instead of on/off: input_rumble_strength (sdk
+  // input_system.cpp). input_rumble = false reads as OFF (CurrentRaw); a choice here makes input_rumble true again in memory
+  // (Apply) and drops the line from the file (Save). The help is the table's "Controller vibration." in every language.
+  add(T_RUMBLE, "input_rumble_strength", false,
+      {C(kOff, "0", "0"), C("25%", "25", "25"), C("50%", "50", "50"), C("75%", "75", "75"), C("100%", "100", "100")}, 4,
+      Tr(H_RUMBLE));
+  // lp3-nx (2026-12-11, players' request, the user: "as gears-nx"): gyro aiming (lp3_gyro.cpp), off by default.
+  auto row = [&](const char* label, const char* key, std::vector<Choice> choices, int def, std::string help) {
+    if (!rex::cvar::GetFlagInfo(key))
+      return;
+    Setting x;
+    x.label = label;
+    x.key = key;
+    x.choices = std::move(choices);
+    x.default_choice = def;
+    x.help = std::move(help);
+    s.push_back(std::move(x));
+  };
+  row("GYRO AIMING", "lp3_gyro_aiming", {Q(kOff, "off"), Q("WHILE AIMING (ZL)", "aim"), Q("ALWAYS", "always")}, 0,
+      "TURN THE VIEW BY MOVING THE CONSOLE OR THE CONTROLLER (HANDHELD, PRO CONTROLLER OR THE RIGHT JOY-CON)");
+  row("GYRO SENSITIVITY", "lp3_gyro_sensitivity",
+      {C("50%", "50", "50"), C("75%", "75", "75"), C("100%", "100", "100"), C("125%", "125", "125"),
+       C("150%", "150", "150"), C("200%", "200", "200"), C("300%", "300", "300")},
+      2, "HOW FAR THE VIEW TURNS FOR EACH MOVE OF THE CONTROLLER");
+  row("GYRO INVERT HORIZONTAL", "lp3_gyro_invert_x", OnOff(), 1, "REVERSES THE GYRO'S LEFT AND RIGHT");
+  row("GYRO INVERT VERTICAL", "lp3_gyro_invert_y", OnOff(), 1, "REVERSES THE GYRO'S UP AND DOWN");
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
   add(T_MSAA, "msaa_level", false, {C(kOff, "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, 0, Tr(H_MSAA));  // lp3-nx (t50): OFF
   // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly
@@ -744,9 +778,9 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     x.restart = false;
     x.choices = {C("OFF", "0", "0"), C("UP TO 1224", "1224", "1224"), C("UP TO 1428", "1428", "1428"),
                  C("UP TO 1581", "1581", "1581"), C("UP TO 1785", "1785", "1785")};
-    x.default_choice = 4;  // UP TO 1785
-    x.help = "WHEN THE FRAME RATE DROPS BELOW ABOUT 27 FPS THE CPU GOES UP TO THIS CLOCK AND COMES BACK BY ITSELF AFTER 3 S (MORE "
-             "HEAT AND BATTERY ONLY WHILE IT IS NEEDED). OFF = THE PORT NEVER TOUCHES THE CPU CLOCK. IF SYS-CLK OR HORIZONOC "
+    x.default_choice = 2;  // UP TO 1428 (the user's setting = the default, 2026-12-10)
+    x.help = "THE CPU GOES UP TO THIS CLOCK WHEN ITS BUSIEST CORE IS AT 99 % LOAD FOR 1 S; EVERY 3 S THE LOAD IS CHECKED AGAIN AND "
+             "IT COMES BACK BY ITSELF AS SOON AS THE NORMAL CLOCK WOULD BE ENOUGH (MORE HEAT AND BATTERY ONLY WHILE IT IS NEEDED). OFF = THE PORT NEVER TOUCHES THE CPU CLOCK. IF SYS-CLK OR HORIZONOC "
              "ALREADY SETS A CLOCK FOR THIS GAME, LEAVE IT OFF. APPLIES LIVE.";
     s.push_back(std::move(x));
   }
@@ -757,8 +791,9 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     x.restart = false;
     x.choices = {C("OFF", "0", "0"), C("UP TO 614", "614", "614"), C("UP TO 768", "768", "768")};
     x.default_choice = 1;  // UP TO 614
-    x.help = "WHEN THE FRAME RATE DROPS AND THE GPU IS THE LIMIT THE GPU GOES UP TO THIS CLOCK FROM THE ONE IT HAS (THE OFFICIAL "
-             "GPU BOOST'S 460, STOCK OR A CLOCK TOOL'S) AND COMES BACK BY ITSELF AFTER 3 S. 614 BY DEFAULT IN HANDHELD; 768 IS "
+    x.help = "THE GPU GOES UP TO THIS CLOCK FROM THE ONE IT HAS (THE OFFICIAL GPU BOOST'S 460, STOCK OR A CLOCK TOOL'S) WHEN ITS "
+             "LOAD IS 99 % FOR 1 S; EVERY 3 S THE LOAD IS CHECKED AGAIN AND IT COMES BACK BY ITSELF AS SOON AS THE NORMAL CLOCK "
+             "WOULD BE ENOUGH. 614 BY DEFAULT IN HANDHELD; 768 IS "
              "THE DOCKED CLOCK. DOCKED IT ONLY ACTS ABOVE THE DOCKED CLOCK. OFF = THE PORT KEEPS THE GPU WHERE IT IS. APPLIES "
              "LIVE.";
     s.push_back(std::move(x));
@@ -777,6 +812,20 @@ std::vector<Setting> MakeSettings(const std::string& file) {
              "LIVE.";
     s.push_back(std::move(x));
   }
+  // lp3-nx (2026-12-10, t88, the user): the smoke option, in the style of the LOAD BOOST row. English only, live (the cvar is
+  // read each frame). OFF = -1 (the game's own setting: clean smoke), ON = 1 (UE3's low-res translucency buffer). A file
+  // value of 0 shows as OFF (LoadValues) and is not rewritten unless the user changes the row.
+  if (rex::cvar::GetFlagInfo("lp3_ue3_downsample_translucency")) {
+    Setting x;
+    x.label = "LOW-RES PARTICLES";
+    x.key = "lp3_ue3_downsample_translucency";
+    x.restart = false;
+    x.choices = {C("OFF", "-1", "-1"), C("ON", "1", "1")};
+    x.default_choice = 0;  // OFF
+    x.help = "DRAWS SMOKE AND PARTICLES AT HALF RESOLUTION: SOME MORE SPEED IN EXPLOSIONS, BUT SMOKE CAN LOOK BLOCKY AND THE GAME "
+             "COMPILES OTHER SHADERS THE FIRST TIME. OFF = THE GAME'S OWN SETTING (CLEAN SMOKE). APPLIES LIVE.";
+    s.push_back(std::move(x));
+  }
   if (g_game_rows)  // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
     g_game_rows(s, g_lang, file);
   // lp3-nx (2026-12-02): the restore rows, last (English only, as the clock rows).
@@ -790,6 +839,18 @@ std::vector<Setting> MakeSettings(const std::string& file) {
                      : "PUTS EVERY SETTING OF THE MENU AND THE CONTROLS BACK TO THE DEFAULTS (LP3_PADRAO.TOML BESIDE LP3.TOML). "
                        "PRESS A TWICE. SAVED WHEN THE MENU CLOSES; * ROWS APPLY AFTER A RESTART.";
     s.push_back(std::move(x));
+  }
+  // lp3-nx t91 (2026-12-12, modelo-menu-port 1.1, the XMOW order): SETTINGS keeps the rows a player changes often (language,
+  // fps, resolutions, rumble, layout, AA, smoke, FPS counter, boosts, restore); the finer ones go to a topic tab.
+  for (Setting& x : s) {
+    const std::string& k = x.key;
+    if (k.rfind("lp3_gyro_", 0) == 0 || k == "input_joycon_sideways" || k == "input_joycon_sideways_stick" ||
+        k == "input_menu_combo")
+      x.page = 1;  // INPUT
+    else if (k == "four_core_mode" || k == "banjo_deko3d_compile_wait_boost")
+      x.page = 2;  // SYSTEM
+    else if (k == "menu_color" || k == "menu_font" || k == "menu_background_opacity" || k == "lp3_shader_notice")
+      x.page = 3;  // MENU
   }
   return s;
 }
@@ -861,6 +922,13 @@ std::string CurrentRaw(const Setting& s) {
     const int fps = BlurFrameCapNow();
     return fps <= 0 ? "Off" : std::to_string(fps);
   }
+  // lp3-nx (2026-12-10, t88): input_rumble = false (an old config) reads as OFF of the strength row.
+  if (s.key == "input_rumble_strength" && rex::cvar::GetFlagByName("input_rumble") == "false")
+    return "0";
+  // lp3-nx (2026-12-10, t88): a file value of 0 (both buffers off) shows as OFF of the smoke row; the file stays as it is
+  // until the user changes the row.
+  if (s.key == "lp3_ue3_downsample_translucency" && rex::cvar::GetFlagByName(s.key) == "0")
+    return "-1";
   return rex::cvar::GetFlagByName(s.key);
 }
 
@@ -877,10 +945,32 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
          (c != ImGuiKey_None && ImGui::IsKeyPressed(c, repeat));
 }
 
+// lp3-nx (2026-12-10, t88, the user): Lost Planet 3 has no local co-op, so only player 1's controls tab is shown. Set this to
+// the number of local players the game supports; more tabs only when the game needs them. The enum keeps all four tabs
+// (and controls_[4], the p2-p4 keys of the file): the tab indices 2..5 are kP1..kP4, those from 2 + kLocalPlayers are hidden.
+constexpr int kLocalPlayers = 1;
+bool TabHidden(int i) { return i >= 2 + kLocalPlayers && i <= 5; }
+
+// lp3-nx t91 (2026-12-12, modelo-menu-port 1.1): the tabs on screen: SETTINGS, Achievements, the controls, the topic tabs
+// (INPUT, SYSTEM, MENU, PROFILE), Tests last. The values are GameMenuDialog::Tab's.
+constexpr int kTabOrder[] = {0, 1, 2, 3, 4, 5, 8, 9, 10, 7, 6};
+constexpr int kTabOrderCount = int(std::size(kTabOrder));
+int TabPos(int tab) {
+  for (int i = 0; i < kTabOrderCount; ++i)
+    if (kTabOrder[i] == tab)
+      return i;
+  return 0;
+}
+// The settings_ page a tab shows, or -1.
+int PageOfTab(int tab) { return tab == 0 ? 0 : tab >= 8 && tab <= 10 ? tab - 7 : -1; }
+
 // The tabs' names in the menu's language (DrawTabs).
 std::string TabName(int i) {
   if (i == 0) return Tr(T_TAB_SETTINGS);
   if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
+  if (i == 8) return "Input";   // lp3-nx t91: the topic tabs (English only, as Tests)
+  if (i == 9) return "System";
+  if (i == 10) return "Menu";
   if (i == 7) return "Profile";  // lp3-nx t73: kProfile (English only, as Tests)
   if (i == 6) return "Tests";  // lp3-nx (2026-11-28, bench): kTests (English only: a test tool)
   return TrD(T_TAB_CONTROLS, i - 1);
@@ -1034,6 +1124,7 @@ void GameMenuDialog::Open() {
   }
   LoadValues();
   ReloadTests();  // lp3-nx (2026-11-28, bench)
+  ach_card_ = false;  // lp3-nx (2026-12-10, t88): opens on the list
   g_restore_confirm = g_restore_done = nullptr;  // lp3-nx (2026-12-02): a pending restore is cancelled
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
@@ -1249,6 +1340,8 @@ void GameMenuDialog::Apply(Setting& s) {
 #endif
     return;
   }
+  if (s.key == "input_rumble_strength")  // lp3-nx (2026-12-10, t88): the strength carries the state now (0 = off)
+    rex::cvar::SetFlagByName("input_rumble", "true");
   if (!rex::cvar::SetFlagByName(s.key, c.raw))
     REXLOG_WARN("game menu: {} = {} not taken", s.key, c.raw);
 #if REX_PLATFORM_SWITCH
@@ -1270,6 +1363,14 @@ void GameMenuDialog::Save() {
     else
       e.toml = s.choices[size_t(s.value)].toml;
     edits.push_back(std::move(e));
+    if (s.key == "input_rumble_strength") {
+      // lp3-nx (2026-12-10, t88): the strength row owns the state now: drop an old `input_rumble = false` line (Apply made it
+      // true in memory), else the file would say off next start.
+      FileEdit r;
+      r.key = "input_rumble";
+      r.remove = true;
+      edits.push_back(std::move(r));
+    }
   };
   for (Setting& s : settings_)
     collect(s);
@@ -1302,9 +1403,27 @@ bool GameMenuDialog::AnyButtonDown() const {
   return false;
 }
 
+std::vector<size_t> GameMenuDialog::PageRows(int tab) const {
+  std::vector<size_t> rows;
+  const int page = PageOfTab(tab);
+  if (page >= 0)
+    for (size_t i = 0; i < settings_.size(); ++i)
+      if (settings_[i].page == page)
+        rows.push_back(i);
+  return rows;
+}
+
+GameMenuDialog::Setting* GameMenuDialog::SelectedSetting() {
+  const int row = row_[tab_];
+  if (tab_ == kProfile)
+    return row >= 0 && row < int(profile_.size()) ? &profile_[size_t(row)] : nullptr;
+  const std::vector<size_t> rows = PageRows(tab_);
+  return row >= 0 && row < int(rows.size()) ? &settings_[rows[size_t(row)]] : nullptr;
+}
+
 int GameMenuDialog::RowCount() const {
-  if (tab_ == kSettings)
-    return int(settings_.size());
+  if (PageOfTab(tab_) >= 0)  // lp3-nx t91: SETTINGS and the topic tabs
+    return int(PageRows(tab_).size());
   if (tab_ == kProfile)
     return int(profile_.size());
   if (tab_ == kAchievements) {
@@ -1351,20 +1470,30 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       BeginClose();
       return;
     }
-    if (Pressed(ImGuiKey_GamepadL1, ImGuiKey_PageUp, ImGuiKey_None, false))
-      tab_ = (tab_ + kTabCount - 1) % kTabCount;
-    if (Pressed(ImGuiKey_GamepadR1, ImGuiKey_PageDown, ImGuiKey_None, false))
-      tab_ = (tab_ + 1) % kTabCount;
+    // lp3-nx (2026-12-10, t88): L/R skip the hidden player tabs (kLocalPlayers).
+    if (Pressed(ImGuiKey_GamepadL1, ImGuiKey_PageUp, ImGuiKey_None, false)) {
+      int pos = TabPos(tab_);  // lp3-nx t91: in kTabOrder
+      do pos = (pos + kTabOrderCount - 1) % kTabOrderCount; while (TabHidden(kTabOrder[pos]));
+      tab_ = kTabOrder[pos];
+    }
+    if (Pressed(ImGuiKey_GamepadR1, ImGuiKey_PageDown, ImGuiKey_None, false)) {
+      int pos = TabPos(tab_);
+      do pos = (pos + 1) % kTabOrderCount; while (TabHidden(kTabOrder[pos]));
+      tab_ = kTabOrder[pos];
+    }
     if (tab_ == kTests && tab_ != before_tab)  // lp3-nx (2026-11-28, bench)
       ReloadTests();
     const int rows = RowCount();
     int& row = row_[tab_];
+    if (tab_ != before_tab)
+      ach_card_ = false;  // lp3-nx (2026-12-10, t88): leaving the tab closes the card
+    const bool card = tab_ == kAchievements && ach_card_;  // lp3-nx (2026-12-10, t88): the card takes Left/Right and B
     if (rows > 0) {
-      if (Pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow)) {
+      if (!card && Pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow)) {
         row = (row + rows - 1) % rows;
         scroll_to_row_ = true;
       }
-      if (Pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow)) {
+      if (!card && Pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow)) {
         row = (row + 1) % rows;
         scroll_to_row_ = true;
       }
@@ -1372,9 +1501,8 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
       const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
       if (tab_ != kAchievements && tab_ != kTests) {
-        Setting& s = tab_ == kSettings  ? settings_[size_t(row)]
-                     : tab_ == kProfile ? profile_[size_t(row)]
-                                        : controls_[tab_ - kP1][size_t(row)];
+        Setting* picked = SelectedSetting();  // lp3-nx t91: SETTINGS, the topic tabs, PROFILE
+        Setting& s = picked ? *picked : controls_[tab_ - kP1][size_t(row)];
         // lp3-nx (2026-12-03): an action row (RESTORE DEFAULTS, FACTORY SETTINGS, the controls' reset) answers A only.
         // Left and Right repeat while held: 0.3 s on FACTORY SETTINGS was its two presses.
         // lp3-nx t73: the GAMERTAG row too (Left/Right held would open the keyboard again as it closes).
@@ -1384,6 +1512,21 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
         if ((!action && Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) ||
             Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
           Change(s, +1);
+      } else if (tab_ == kAchievements) {
+        // lp3-nx (2026-12-10, t88, the model's detail card, modelo-menu-port LEIA-ME): A on the selected achievement opens its
+        // card; there Left/Right = the previous/next one, B = back to the list (same selection).
+        const ImGuiKey back = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+        if (!card) {
+          if (Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+            ach_card_ = true;
+        } else if (Pressed(back, ImGuiKey_Backspace, ImGuiKey_None, false)) {
+          ach_card_ = false;
+          scroll_to_row_ = true;
+        } else if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow)) {
+          row = (row + rows - 1) % rows;
+        } else if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow)) {
+          row = (row + 1) % rows;
+        }
       } else if (tab_ == kTests && Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false)) {
         // lp3-nx (2026-11-28, bench): A starts the selected test (the menu closes); A while one runs stops it.
         if (lp3::bench::Active()) {
@@ -1452,9 +1595,10 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
     if (!font)
       ImGui::SetWindowFontScale(scale);
-    if (tab_ == kSettings)
-      DrawSettingsRows(settings_, false, 0);
-    else if (tab_ == kAchievements)
+    if (PageOfTab(tab_) >= 0) {  // lp3-nx t91: SETTINGS and the topic tabs
+      const std::vector<size_t> page = PageRows(tab_);
+      DrawSettingsRows(settings_, false, 0, &page);
+    } else if (tab_ == kAchievements)
       DrawAchievements();
     else if (tab_ == kProfile)  // lp3-nx t73
       DrawSettingsRows(profile_, false, 0);
@@ -1494,8 +1638,13 @@ void GameMenuDialog::DrawTabs(float width) {
   float sep = font * 1.1f, pad = font * 0.45f;
   auto total_of = [&](ImFont* f, float size, float s) {
     float total = 0.0f;
-    for (int i = 0; i < kTabCount; ++i)
-      total += f->CalcTextSizeA(size, FLT_MAX, 0.0f, TabName(i).c_str()).x + (i ? s : 0.0f);
+    bool first = true;  // lp3-nx (2026-12-10, t88): the hidden player tabs take no room
+    for (const int i : kTabOrder) {  // lp3-nx t91: the order on screen
+      if (TabHidden(i))
+        continue;
+      total += f->CalcTextSizeA(size, FLT_MAX, 0.0f, TabName(i).c_str()).x + (first ? 0.0f : s);
+      first = false;
+    }
     return total;
   };
   if (total_of(tab_font, tab_size, sep) > room) {
@@ -1506,12 +1655,16 @@ void GameMenuDialog::DrawTabs(float width) {
   }
   const float total = total_of(tab_font, tab_size, sep);
   float x = origin.x + hint_w + font * 0.6f + std::max(0.0f, (room - total) * 0.5f);
-  for (int i = 0; i < kTabCount; ++i) {
-    if (i) {
+  bool first_tab = true;
+  for (const int i : kTabOrder) {  // lp3-nx t91: the order on screen
+    if (TabHidden(i))  // lp3-nx (2026-12-10, t88): no drawing and no touch target for a hidden player tab
+      continue;
+    if (!first_tab) {
       const ImVec2 bar(x + sep * 0.5f, origin.y + height * 0.22f);
       dl->AddLine(bar, ImVec2(bar.x, origin.y + height * 0.78f), U32(kAccentDim), 2.0f);
       x += sep;
     }
+    first_tab = false;
     const std::string name = TabName(i);
     const ImVec2 ts = tab_font->CalcTextSizeA(tab_size, FLT_MAX, 0.0f, name.c_str());
     const ImVec2 a(x - pad, origin.y + height * 0.1f), b(x + ts.x + pad, origin.y + height * 0.9f);
@@ -1520,6 +1673,7 @@ void GameMenuDialog::DrawTabs(float width) {
     ImGui::InvisibleButton("##tab", ImVec2(b.x - a.x, b.y - a.y));
     if (ImGui::IsItemClicked() && state_ == State::kOpen && tab_ != i) {
       tab_ = i;
+      ach_card_ = false;  // lp3-nx (2026-12-10, t88)
       scroll_to_row_ = true;
       if (tab_ == kTests)  // lp3-nx (2026-11-28, bench)
         ReloadTests();
@@ -1548,7 +1702,8 @@ void GameMenuDialog::DrawTabs(float width) {
   ImGui::Dummy(ImVec2(width, 0.0f));
 }
 
-void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player) {
+void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player,
+                                      const std::vector<size_t>* only) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float width = ImGui::GetContentRegionAvail().x;
   const float font = ImGui::GetFontSize();
@@ -1558,8 +1713,9 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
   const float arrow_w = font * 1.6f;
   const bool by_position = rex::cvar::GetFlagByName("input_xbox_layout") == "true";
   int& selected = row_[tab_];
-  for (size_t i = 0; i < rows.size(); ++i) {
-    Setting& s = rows[i];
+  const size_t count = only ? only->size() : rows.size();  // lp3-nx t91: a topic tab shows only its rows
+  for (size_t i = 0; i < count; ++i) {
+    Setting& s = rows[only ? (*only)[i] : i];
     const bool sel = int(i) == selected;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(int(i));
@@ -1576,7 +1732,7 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     if (sel && scroll_to_row_) {
       // Whole rows: the chosen one in the middle where the list allows.
       const int visible = std::max(1, int(ImGui::GetWindowHeight() / row_height_ + 0.01f));
-      const int first = std::clamp(int(i) - visible / 2, 0, std::max(0, int(rows.size()) - visible));
+      const int first = std::clamp(int(i) - visible / 2, 0, std::max(0, int(count) - visible));
       ImGui::SetScrollY(float(first) * row_height_);
       scroll_to_row_ = false;
     }
@@ -1730,6 +1886,62 @@ void GameMenuDialog::DrawAchievements() {
     ImGui::TextColored(kTextDim, "%s", Tr(A_NONE));
     return;
   }
+  // lp3-nx (2026-12-10, t88, the user; modelo-menu-port LEIA-ME "Cartao de detalhe", the Dragon Ball B3 card): the selected
+  // achievement's detail card in place of the list: the icon large (about 96 px at the 720-line font, scaled with it), the name,
+  // the gamerscore, the state, the description (the game's "locked" one while locked) and "ACHIEVEMENT n OF m". A opens it,
+  // Left/Right = previous/next, B = the list again (OnDraw); touch: the left / right fifth = previous / next, elsewhere = back.
+  if (ach_card_) {
+    int& sel_row = row_[tab_];
+    sel_row = std::clamp(sel_row, 0, int(list.size()) - 1);
+    const auto& a = list[size_t(sel_row)];
+    const bool got = manager->IsUnlocked(a.id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImGui::InvisibleButton("##card", ImVec2(avail.x, std::max(1.0f, avail.y)));
+    if (ImGui::IsItemClicked() && state_ == State::kOpen) {
+      const float mx = ImGui::GetIO().MousePos.x - p.x;
+      if (mx < avail.x * 0.2f)
+        sel_row = (sel_row + int(list.size()) - 1) % int(list.size());
+      else if (mx > avail.x * 0.8f)
+        sel_row = (sel_row + 1) % int(list.size());
+      else {
+        ach_card_ = false;
+        scroll_to_row_ = true;
+      }
+    }
+    const float left = p.x + pad * 2.6f, right = p.x + avail.x - pad * 2.6f;
+    float y = p.y + font * 0.3f;
+    char head[64];
+    std::snprintf(head, sizeof(head), "ACHIEVEMENT %d OF %d", sel_row + 1, int(list.size()));
+    dl->AddText(ImVec2(left, y), U32(kAccent), head);
+    y += font * 1.7f;
+    const float icon = std::clamp(std::floor(font * (96.0f / 22.0f)), font * 2.0f, std::max(font * 2.0f, avail.y * 0.42f));
+    const ImVec2 ia(left, y), ib(left + icon, y + icon);
+    rex::ui::ImmediateTexture* tex = icons_ ? icons_->GetIcon(a) : nullptr;
+    if (tex)
+      dl->AddImage(reinterpret_cast<ImTextureID>(tex), ia, ib, ImVec2(0, 0), ImVec2(1, 1),
+                   got ? IM_COL32_WHITE : IM_COL32(90, 110, 95, 255));
+    dl->AddRect(ia, ib, U32(got ? kAccent : kAccentDim), 4.0f, 0, got ? 2.0f : 1.0f);
+    const float tx = ib.x + pad * 1.4f;
+    const float name_w = right - tx;
+    const ImVec2 ns = ImGui::GetFont()->CalcTextSizeA(font, FLT_MAX, name_w, a.label.c_str());
+    dl->AddText(ImGui::GetFont(), font, ImVec2(tx, y), U32(got ? kText : kTextDim), a.label.c_str(), nullptr, name_w);
+    char score[24];
+    std::snprintf(score, sizeof(score), "%uG", a.gamerscore);
+    const float line = font * 1.45f;
+    dl->AddText(ImVec2(tx, y + ns.y + font * 0.25f), U32(got ? kAccent : kTextDim), score);
+    dl->AddText(ImVec2(tx, y + ns.y + font * 0.25f + line), U32(got ? kAccent : kTextDim),
+                got ? Tr(A_UNLOCKED) : "LOCKED");
+    y += std::max(icon, ns.y + font * 0.25f + 2.0f * line) + font * 0.9f;
+    const std::string& desc = got ? a.description : a.unachieved_description;
+    dl->AddText(g_text_font, g_text_size, ImVec2(left, y), U32(kText, got ? 1.0f : 0.8f), desc.c_str(), nullptr, right - left);
+    // The arrows at the sides: the previous and the next one.
+    const float cy = p.y + avail.y * 0.5f, h = font * 0.32f;
+    const float lx = p.x + pad * 0.9f, rx = p.x + avail.x - pad * 0.9f;
+    dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + h * 1.3f, cy - h), ImVec2(lx + h * 1.3f, cy + h), U32(kAccent));
+    dl->AddTriangleFilled(ImVec2(rx, cy), ImVec2(rx - h * 1.3f, cy - h), ImVec2(rx - h * 1.3f, cy + h), U32(kAccent));
+    return;
+  }
   // The summary and its bar.
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1760,8 +1972,11 @@ void GameMenuDialog::DrawAchievements() {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(int(i));
     ImGui::InvisibleButton("##a", ImVec2(cw, row_h));
-    if (ImGui::IsItemClicked() && state_ == State::kOpen)
+    if (ImGui::IsItemClicked() && state_ == State::kOpen) {
+      if (selected == int(i))
+        ach_card_ = true;  // lp3-nx (2026-12-10, t88): a touch on the selected one opens its card (the first touch selects)
       selected = int(i);
+    }
     if (sel && scroll_to_row_) {
       const int visible = std::max(1, int(ImGui::GetWindowHeight() / row_h + 0.01f));
       const int first = std::clamp(int(i) - visible / 2, 0, std::max(0, int(list.size()) - visible));
@@ -1815,11 +2030,7 @@ static const std::string* HelpOf(int tab, const int* rows, const std::vector<Gam
                                  const std::vector<GameMenuDialog::Setting>* controls, bool* warning) {
   if (warning)
     *warning = false;
-  if (tab == 0 && rows[0] < int(settings.size())) {
-    if (warning)
-      *warning = settings[size_t(rows[0])].key == "four_core_mode";
-    return &settings[size_t(rows[0])].help;
-  }
+  (void)settings;  // lp3-nx t91: the settings tabs' help is SelectedSetting's (DrawFooter)
   if (tab >= 2 && tab < 6 && rows[tab] < int(controls[tab - 2].size()))
     return &controls[tab - 2][size_t(rows[tab])].help;
   return nullptr;
@@ -1879,8 +2090,11 @@ void GameMenuDialog::DrawFooter(float height) {
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
   const std::string* help = HelpOf(tab_, row_, settings_, controls_, &warning);
-  if (tab_ == kProfile && row_[kProfile] >= 0 && row_[kProfile] < int(profile_.size()))  // lp3-nx t73
-    help = &profile_[size_t(row_[kProfile])].help;
+  const Setting* chosen = SelectedSetting();  // lp3-nx t91: SETTINGS, the topic tabs and PROFILE (t73)
+  if (chosen) {
+    help = &chosen->help;
+    warning = chosen->key == "four_core_mode";
+  }
   std::string tests_help;  // lp3-nx (2026-11-28, bench): the selected test's help (or why it cannot run)
   if (tab_ == kTests && row_[kTests] >= 0 && row_[kTests] < int(tests_.size())) {
     const lp3::bench::Entry& e = tests_[size_t(row_[kTests])];
@@ -1892,13 +2106,15 @@ void GameMenuDialog::DrawFooter(float height) {
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
-  const char* keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
+  // lp3-nx (2026-12-10, t88): the Achievements tab's hints say A opens the card; in the card Left/Right and B (English only,
+  // as the card's own texts).
+  const std::string keys_text = tab_ != kAchievements ? std::string(kKeysList)
+                                : ach_card_           ? std::string("Left/Right: previous/next   B: back   L/R: tabs   +: close")
+                                                      : std::string(kKeysScroll) + "   A: details";
+  const char* keys = keys_text.c_str();
   // lp3-nx (2026-11-29, t50, like XMOW 0.1.35d: only (R) rows say they need a restart, the others apply live): the *
   // note only while the selected row is a * one.
-  const bool note = (tab_ == kSettings && row_[0] >= 0 && row_[0] < int(settings_.size()) &&
-                     settings_[size_t(row_[0])].restart) ||
-                    (tab_ == kProfile && row_[kProfile] >= 0 && row_[kProfile] < int(profile_.size()) &&
-                     profile_[size_t(row_[kProfile])].restart);  // lp3-nx t73
+  const bool note = chosen && chosen->restart;  // lp3-nx t91: any settings tab (t73: PROFILE)
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;
   dl->AddText(g_text_font, g_text_size, ImVec2(p.x + width - TextSize(keys).x - font * 0.3f, keys_y), U32(kTextDim),

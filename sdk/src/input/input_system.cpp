@@ -76,6 +76,12 @@ REXCVAR_DEFINE_STRING(input_script_p4, "", "Input",
 REXCVAR_DEFINE_BOOL(input_rumble, true, "Input",
                     "Controller vibration: the game's own rumble (on by default). false = controllers only get zero "
                     "vibration");
+// lp3-nx (2026-12-10, t88): one rumble row in the menu (OFF, 25 to 100 %) instead of on/off: both motors are scaled by
+// this percentage. input_rumble = false still means off whatever the strength.
+REXCVAR_DEFINE_INT32(input_rumble_strength, 100, "Input",
+                     "Controller vibration strength in percent: both motors of the game's rumble are scaled by it "
+                     "(100 = as the game asks, 0 = no vibration). input_rumble = false also turns the vibration off")
+    .range(0, 100);
 namespace rex::input {
 
 namespace {
@@ -644,8 +650,18 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   // input_rumble = false: the game still sees its call serviced, but the controllers only
   // receive zero vibration.
   X_INPUT_VIBRATION no_rumble{};
+  // lp3-nx (2026-12-10, t88): input_rumble_strength scales both motors on a local copy (the game's struct stays as it
+  // asked); 0 = zero vibration.
+  X_INPUT_VIBRATION scaled{};
   if (!REXCVAR_GET(input_rumble)) {
     vibration = &no_rumble;
+  } else if (vibration) {
+    const int32_t strength = std::clamp<int32_t>(REXCVAR_GET(input_rumble_strength), 0, 100);
+    if (strength < 100) {
+      scaled.left_motor_speed = static_cast<uint16_t>(uint32_t(vibration->left_motor_speed) * uint32_t(strength) / 100u);
+      scaled.right_motor_speed = static_cast<uint16_t>(uint32_t(vibration->right_motor_speed) * uint32_t(strength) / 100u);
+      vibration = &scaled;
+    }
   }
   for (DeviceId id : ids) {
     auto* driver = DriverForDevice(id);

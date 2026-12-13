@@ -56,7 +56,7 @@ GPU = GPU mean, wait = time in Answer):
 
 **Precedent.** `docs/diag/levers-from-other-ports.md:58` has one line: "singularity-nx SDK 0002: occlusion results
 read early: render thread 15%->2% waiting". Its source is **not** in `usogeral\referencias` (rexglue-sdk-nx-deko has
-no occlusion code in `src/x360/deko`), nor in `a local share of port projects` (nfsmw-nx only fakes 1000). The
+no occlusion code in `src/x360/deko`), nor in `\\RAMON-NOTE\Compartilhada\PORTS` (nfsmw-nx only fakes 1000). The
 mechanism is therefore not verified. The design below is our own, built on the existing kick path.
 
 ## 2. Options

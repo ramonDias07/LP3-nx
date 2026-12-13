@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lp3_switch as L
 dest = os.path.join(L.DIAG, sys.argv[1], 'album')
 day = sys.argv[2] if len(sys.argv) > 2 else datetime.date.today().strftime('%Y/%m/%d')
-LP3_ALBUM_ID = 'D6E5714C2670B59A5862AD18F67B12A3'  # the album's per-title id in the file name (YYYYMMDDHHMMSSxx-<id>.jpg)
+LP3_ALBUM_ID = ('D6E5714C2670B59A5862AD18F67B12A3', '9043F9BC7C646FC8D51EBC3F63CF6D90', 'E3F35FA7A9445AF9F3B9B8DE7BC23BD8')  # old forwarder; the user's training forwarder 03DB133874518000 (2026-12-10)
+# was:  # the album's per-title id in the file name (YYYYMMDDHHMMSSxx-<id>.jpg)
 os.makedirs(dest, exist_ok=True)
 L.take_locks('album')
 moved = dup = 0
@@ -17,7 +18,7 @@ try:
         for n, isd, s in L.listdir(ftp, p):
             if isd:
                 walk(p + '/' + n)
-            elif LP3_ALBUM_ID in n.upper():
+            elif any(i in n.upper() for i in LP3_ALBUM_ID):
                 files.append((p + '/' + n, s))
     try:
         walk(base)

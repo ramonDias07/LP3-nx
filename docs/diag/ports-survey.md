@@ -4,7 +4,7 @@ Question: LP3 is GPU-bound in fights and GPU ms tracks DRAW COUNT (~27 us per dr
 Which technique of other 360 -> Switch ports (or general Maxwell/deko3d practice) cuts that cost? Cross-checked against
 repos-research.md, nsp-forums-research.md, explosions-research.md, codegen-audit.md, t51-fight-dips.md, ESTADO_LP3.txt
 inventory. "In LP3?" was checked with Grep in `app/src` (R = lp3-nx). EV = expected value for LP3 (gain x chance).
-Sources: SR = usogeral\referencias; GH = GitHub (README/docs read through `gh api`); PORTS = a local share of port projects.
+Sources: SR = usogeral\referencias; GH = GitHub (README/docs read through `gh api`); PORTS = \\RAMON-NOTE\Compartilhada\PORTS.
 
 | # | Technique | Source (link / file) | Gain there | In LP3? (Grep R\app\src) | Applicable? | Effort |
 |---|---|---|---|---|---|---|

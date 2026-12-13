@@ -136,6 +136,8 @@ target_compile_options(aes128 PRIVATE -w)
 set(MSPACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libmspack/cabextract/mspack")
 add_library(mspack STATIC
     ${MSPACK_DIR}/lzxd.c
+    # lp3-nx (2026-12-11, zh T2): Xbox XMemCompress variant (no pad byte after odd UNCOMPRESSED blocks), lp3x_*
+    ${CMAKE_CURRENT_SOURCE_DIR}/libmspack/lp3_xbox/lzxd_xbox.c
 )
 target_include_directories(mspack PUBLIC
     $<BUILD_INTERFACE:${MSPACK_DIR}>

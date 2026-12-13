@@ -3,7 +3,7 @@
 Read-only research. Raw extracts in `trabalho\diagnostico\nsp-pesquisa\` (gears2-nx, ds2-nx NRO strings + descricoes.txt,
 gears2-nx PORTING.md, gears1-nx gears-notes.md, Carafe carafe.json of Dead Space / MGR).
 
-## What the share holds (a local share of port projects)
+## What the share holds (\\RAMON-NOTE\Compartilhada\PORTS)
 
 | Folder | What it is | Useful content |
 |---|---|---|

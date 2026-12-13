@@ -667,7 +667,9 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
   }
   // Startup trace / preload (startup_trace.cpp): same read-only condition, so saves and profiles
   // are never recorded or served from the preload store.
-  if (file_handle_ && entry && entry->is_read_only() && !wants_write) {
+  // lp3-nx (2026-12-10, t88 zh): not a redirected file (the preload store holds the disc's bytes for that path).
+  if (file_handle_ && entry && entry->is_read_only() && !wants_write &&
+      !entry->redirected()) {
     trace_tag_ = startup_trace::OnOpen(static_cast<HostPathDevice*>(entry->device()), entry->path());
   }
   if (file_handle_ && kb > 0 && entry && entry->is_read_only() && !wants_write) {

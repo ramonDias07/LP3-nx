@@ -171,6 +171,13 @@ uint32_t EffectiveLanguage() {
   }();
   return language;
 }
+
+// lp3-nx (2026-12-10, t88 zh): LP2's pair. Lost Planet 3 has no Chinese slot of its own: the Chinese text replaces
+// the English one (app/src/lp3_zh.cpp), so with Chinese (Simplified) chosen the game is told English. Only id 10:
+// every other language, Chinese (Traditional) included, is told as before.
+bool ChineseRequested() { return EffectiveLanguage() == 10; }
+
+uint32_t GameLanguage() { return ChineseRequested() ? 1u : EffectiveLanguage(); }
 }  // namespace rex::system
 
 // pokersmash-nx (2026-11-25): rex/system/xam/gamer_picture.h. None set: XamReadTileToTexture as before.

@@ -1,6 +1,6 @@
 """lp3-nx: set or remove netplay_api_address in the SD's lp3.toml (a quoted value does not survive PowerShell's arguments).
 
-    python -I tools/lp3_toml_netplay.py <server-ip>:36000/|off
+    python -I tools/lp3_toml_netplay.py <your-server-ip>:36000/|off
 """
 import os
 import sys

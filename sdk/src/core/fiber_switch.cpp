@@ -163,7 +163,8 @@ void Fiber::Destroy() {
 
 }  // namespace rex::thread
 
-extern "C" [[noreturn]] void rex_fiber_trampoline(void) {
+/* used: only the inline asm references it; LTO + PGO dropped it (t88 link, 2026-12-10) */
+extern "C" [[noreturn]] __attribute__((used)) void rex_fiber_trampoline(void) {
   // SwitchTo set tls_current_ before jumping here, just as the POSIX backend
   // does with its Trampoline.
   rex::thread::Fiber* f = rex::thread::Fiber::Current();

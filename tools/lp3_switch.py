@@ -5,15 +5,13 @@
                                                      BMP frames get small PNG copies in quadros_png/; new shaders are
                                                      added to out/renut_shader_dump
   python -I tools/lp3_switch.py push <file.nro> <old-name>
-                                                     uploads as lp3-nx_novo.nro, checks the SHA-256 by reading it back,
-                                                     renames the SD's lp3-nx.nro to sd-antigo-<old-name>-<stamp>.nro and
-                                                     the new one to lp3-nx.nro
+                                                     uploads straight as lp3-nx.nro, once, and checks its size on the SD
 
   python -I tools/lp3_switch.py pgo <local folder>   copies the instrumented build's pgo/*.stream counts off the SD (left there)
 
 Options: --host <switch IP> (or the SWITCH_HOST environment variable) --port 5000. Both commands take the two shared Switch locks (wait while either is
 younger than 30 min) and remove them at the end. Nothing is deleted on the SD except files already copied and
-size-checked (pull) or the leftover lp3-nx_novo.nro (push).
+size-checked (pull) or leftovers of the old lp3-nx_novo.nro / sd-antigo scheme (push).
 """
 import datetime, ftplib, hashlib, os, struct, sys, time, zlib
 
@@ -160,35 +158,34 @@ def pull(name):
     print('local folder:', dst)
 
 
+def stor_sized(ftp, src, name):
+    """User rule (2026-12-07): each file goes up ONCE, straight to its final name, then the size on the SD is checked
+    (FTP is TCP: no read-back hash, no _novo / sd-antigo copies); sent again only if the size differs."""
+    want = os.path.getsize(src)
+    for attempt in (1, 2):
+        with open(src, 'rb') as f:
+            ftp.storbinary('STOR ' + name, f, blocksize=1 << 20)
+        got = ftp.size(name)
+        if got == want:
+            return want
+        print(f'{name}: SIZE DIFFERS on the SD ({got}, local {want}), attempt {attempt}')
+    sys.exit(f'{name}: size still differs after 2 sends')
+
+
 def push(src, old):
-    data = open(src, 'rb').read()
-    h0 = hashlib.sha256(data).hexdigest()
     take_locks('NRO ' + os.path.basename(src))
     try:
         ftp = connect()
         ftp.cwd(RD)
         names = [n for n, d, s in listdir(ftp, RD)]
-        if 'lp3-nx_novo.nro' in names:
-            ftp.delete('lp3-nx_novo.nro')
-        with open(src, 'rb') as f:
-            ftp.storbinary('STOR lp3-nx_novo.nro', f, blocksize=1 << 20)
-        h = hashlib.sha256()
-        ftp.retrbinary('RETR lp3-nx_novo.nro', h.update, blocksize=1 << 20)
-        if h.hexdigest() != h0:
-            sys.exit(f'HASH DIFFERS (local {h0}, back {h.hexdigest()}): nothing renamed')
-        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M')
-        # lp3-nx (2026-12-04): no reserve NRO on the SD (user: "no need for a reserve on the card"); the new one is
-        # already read back, so the old one and any old reserve are deleted
-        for n in names:
-            if n.startswith('sd-antigo-') and n.endswith('.nro'):
+        for n in names:  # leftovers of the old read-back scheme
+            if n == 'lp3-nx_novo.nro' or (n.startswith('sd-antigo-') and n.endswith('.nro')):
                 ftp.delete(n)
-        if 'lp3-nx.nro' in names:
-            ftp.delete('lp3-nx.nro')
-        ftp.rename('lp3-nx_novo.nro', 'lp3-nx.nro')
+        size = stor_sized(ftp, src, 'lp3-nx.nro')
         ftp.quit()
     finally:
         drop_locks()
-    print(f'on the SD: lp3-nx.nro sha256 {h0} (read back, same); old one ({old}) deleted')
+    print(f'on the SD: lp3-nx.nro {size} bytes (size checked); replaced the old one ({old})')
 
 
 def get(names, dst):
@@ -240,33 +237,18 @@ def pgo(dst):
 
 
 def put(src, name):
-    """Uploads src as the SD game folder's <name> (through <name>_novo, SHA-256 read back; the old one renamed
-    sd-antigo-<stamp>-<name>)."""
-    data = open(src, 'rb').read()
-    h0 = hashlib.sha256(data).hexdigest()
+    """Uploads src as the SD game folder's <name>, once, size checked (see stor_sized)."""
     take_locks('put ' + name)
     try:
         ftp = connect()
         ftp.cwd(RD)
-        names = [n for n, d, s in listdir(ftp, RD)]
-        tmp = name + '_novo'
-        if tmp in names:
-            ftp.delete(tmp)
-        with open(src, 'rb') as f:
-            ftp.storbinary('STOR ' + tmp, f, blocksize=1 << 20)
-        h = hashlib.sha256()
-        ftp.retrbinary('RETR ' + tmp, h.update, blocksize=1 << 20)
-        if h.hexdigest() != h0:
-            sys.exit(f'HASH DIFFERS (local {h0}, back {h.hexdigest()}): nothing renamed')
-        old = ''
-        # lp3-nx (2026-11-28): no reserve copies of small files on the SD (the local file is the source); replaced
-        if name in names:
-            ftp.delete(name)
-        ftp.rename(tmp, name)
+        if name + '_novo' in [n for n, d, s in listdir(ftp, RD)]:
+            ftp.delete(name + '_novo')
+        size = stor_sized(ftp, src, name)
         ftp.quit()
     finally:
         drop_locks()
-    print(f'on the SD: {name} sha256 {h0} (read back, same){"; old one: " + old if old else ""}')
+    print(f'on the SD: {name} {size} bytes (size checked)')
 
 
 def toml(pairs):
@@ -291,7 +273,12 @@ def toml(pairs):
                 del lines[i]
             if v.strip():
                 lines.append(f'{k} = {v.strip()}')
-        ftp.storbinary('STOR lp3.toml', io.BytesIO(('\n'.join(lines) + '\n').encode('utf-8')))
+        body = ('\n'.join(lines) + '\n').encode('utf-8')
+        ftp.storbinary('STOR lp3.toml', io.BytesIO(body))
+        if ftp.size('lp3.toml') != len(body):  # user rule 2026-12-07: size check, sent again only if it differs
+            ftp.storbinary('STOR lp3.toml', io.BytesIO(body))
+            if ftp.size('lp3.toml') != len(body):
+                sys.exit('lp3.toml: size differs on the SD after 2 sends')
         ftp.quit()
     finally:
         drop_locks()

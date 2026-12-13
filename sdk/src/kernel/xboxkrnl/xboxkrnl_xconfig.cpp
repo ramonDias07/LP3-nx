@@ -79,7 +79,8 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           break;
         case 0x0009:  // XCONFIG_USER_LANGUAGE
           setting_size = 4;
-          memory::store_and_swap<uint32_t>(value, rex::system::EffectiveLanguage());  // blur-nx (2026-11-18)
+          // blur-nx (2026-11-18); lp3-nx (2026-12-10, t88 zh): English when Chinese (Simplified) is chosen.
+          memory::store_and_swap<uint32_t>(value, rex::system::GameLanguage());
           break;
         case 0x000A:  // XCONFIG_USER_VIDEO_FLAGS
           setting_size = 4;

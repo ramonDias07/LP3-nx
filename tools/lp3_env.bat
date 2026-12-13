@@ -15,5 +15,7 @@ set "NVK_SDK=%U_FWD%/mesa-horizon-26.2.4/opt/devkitpro/portlibs/switch"
 rem TEMP without spaces, inside usogeral
 set "TEMP=%U%\work\tmp"
 set "TMP=%U%\work\tmp"
+rem 13/12: GCC runs the LTRANS parts in parallel (-flto=N) only through make; with no make it runs them one at a time
+set "MAKE=%U_FWD%/compilacao/llvm/llvm-mingw-20261020-ucrt-x86_64/bin/mingw32-make.exe"
 set REX_CMAKE_COMPILERS=-DCMAKE_C_COMPILER=%LLVM_BIN%/clang.exe -DCMAKE_CXX_COMPILER=%LLVM_BIN%/clang++.exe -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DCMAKE_LINKER_TYPE=LLD -DCMAKE_RC_COMPILER=%LLVM_BIN%/llvm-rc.exe -DCMAKE_AR=%LLVM_BIN%/llvm-ar.exe "-DCMAKE_C_FLAGS=-march=x86-64-v2" "-DCMAKE_CXX_FLAGS=-march=x86-64-v2" -DPYTHON_EXECUTABLE=%PYTHON_EXE% -DPython3_EXECUTABLE=%PYTHON_EXE%
 exit /b 0
