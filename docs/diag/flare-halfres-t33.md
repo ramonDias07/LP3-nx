@@ -1,6 +1,6 @@
 # Lens flares at reduced resolution (t33): design and recipe for `lp3_renut_flare_half`
 
-R = `G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\Meuprojeto360\Lost Planet 3\trabalho\lp3-nx`. This is a read-only
+R = `<local-path> Planet 3\trabalho\lp3-nx`. This is a read-only
 design pass. Nothing was built or run. M = read from code, E = estimate, G = guess. All line numbers are for
 `app/src/renut_engine/gpu/render/draw.cpp` unless another file is named. They are as of 2026-11-28, after the t32 cull.
 

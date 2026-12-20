@@ -25,6 +25,8 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
+#include <initializer_list>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -397,6 +399,16 @@ REXCVAR_DEFINE_INT32(banjo_renut_display_height_docked, 720, "Banjo/Enhancements
                      "1920x1080 and the HUD, menus and text drawn at it (1.5x). Docking and undocking switch at the next "
                      "frame")
     .range(720, 1080);
+REXCVAR_DEFINE_INT32(lp3_output_height_handheld, 720, "Banjo/Enhancements",
+                     "lp3-nx (2026-12-14, the menu standard: OUTPUT RESOLUTION as in xmow): the image sent to the "
+                     "handheld screen, 360/480/540/612/720/1080 (1080 experimental). The swapchain is made at that height "
+                     "(width = height*16/9, even); the frame and HUD are drawn at 720 and the present scales them")
+    .range(360, 1080);
+REXCVAR_DEFINE_INT32(lp3_output_height_docked, 720, "Banjo/Enhancements",
+                     "lp3-nx (2026-12-14, the menu standard): the image sent to the TV, 360/480/540/612/720/900/1080/1440 "
+                     "(1440 experimental). 1080 and 1440 draw the HUD at 1080 (banjo_renut_display_height_docked's 1080); "
+                     "the rest at 720. The swapchain is made at that height and the present scales the frame to it")
+    .range(360, 1440);
 REXCVAR_DEFINE_BOOL(banjo_renut_host_mips, true, "Banjo/Enhancements",
                     "Renut's renderer: a resolve destination drawn above 1x (docked: the 3D image at 1.2x, the HUD at "
                     "1.5x) gets an extra host mip level, rebuilt after every resolve, so minified reads of it filter as "
@@ -406,8 +418,15 @@ REXCVAR_DEFINE_BOOL(banjo_renut_host_mips, true, "Banjo/Enhancements",
 REXCVAR_DEFINE_INT32(banjo_renut_upscale_filter, 0, "Banjo/Enhancements",
                      "The scaling of the 3D image from banjo_renut_render_height_* to the display's resolution "
                      "(2026-10-21): 0 = bilinear (one sample a pixel: the cheapest; the user's choice, every config), "
-                     "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper)")
-    .range(0, 1);
+                     "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper); lp3-nx (2026-12-14, from "
+                     "lp2-nx: the menu's UPSCALER): 2 = AMD CAS with resize (12 loads, sharpened by "
+                     "banjo_renut_upscale_sharpness), 3 = AMD FSR1: EASU into an intermediate image then RCAS (0.2 "
+                     "stops); 4 = no filtering (nearest texel, UPSCALER OFF)")
+    .range(0, 4);
+REXCVAR_DEFINE_INT32(banjo_renut_upscale_sharpness, 0, "Banjo/Enhancements",
+                     "lp3-nx (2026-12-14, from lp2-nx: the menu's UPSCALER SHARPNESS): CAS's additional sharpness in "
+                     "percent (banjo_renut_upscale_filter 2), read every frame")
+    .range(0, 100);
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -1722,7 +1741,12 @@ void StatsGameFrame() {
                   "{} upscale, not exact): {} composites scaled up for the HUD, {} drawn at the display's resolution, "
                   "{} depth targets scaled up for 3D drawn after the composite, {} draws testing a smaller depth "
                   "target", heights, DisplayHeightDocked(),
-                  UpscaleFilter() ? "bicubic" : "bilinear", scaled, full, depth, kept);
+                  UpscaleFilter() == 4   ? "nearest"
+                  : UpscaleFilter() == 3 ? "fsr1"
+                  : UpscaleFilter() == 2 ? "cas"
+                  : UpscaleFilter()      ? "bicubic"
+                                         : "bilinear",
+                  scaled, full, depth, kept);
   }
   if (PushConstantsOn()) {
     REXLOG_INFO("[renut] pushed constants (banjo_deko3d_push_constants): {} draws, {:.1f} KB of float constants and "
@@ -2110,8 +2134,23 @@ void CountSmaa() {
 }
 int32_t RenderHeightHandheld() { return REXCVAR_GET(banjo_renut_render_height_handheld); }
 int32_t RenderHeightDocked() { return REXCVAR_GET(banjo_renut_render_height_docked); }
-int32_t DisplayHeightDocked() { return REXCVAR_GET(banjo_renut_display_height_docked); }
+// lp3-nx (2026-12-14): the HUD's height follows the docked OUTPUT RESOLUTION (lp3_output_height_docked)
+int32_t DisplayHeightDocked() { return OutputHeightDocked() >= 1080 ? 1080 : 720; }
+static int32_t SnapHeight(int32_t want, std::initializer_list<int32_t> list) {
+  int32_t best = 720;
+  for (int32_t h : list)
+    if (std::abs(h - want) < std::abs(best - want)) best = h;
+  return best;
+}
+int32_t OutputHeightDocked() {
+  return SnapHeight(REXCVAR_GET(lp3_output_height_docked), {360, 480, 540, 612, 720, 900, 1080, 1440});
+}
+int32_t OutputHeightHandheld() {
+  return SnapHeight(REXCVAR_GET(lp3_output_height_handheld), {360, 480, 540, 612, 720, 1080});
+}
+uint32_t OutputWidth(int32_t h) { return (uint32_t(h) * 16u / 9u + 1u) & ~1u; }
 int UpscaleFilter() { return REXCVAR_GET(banjo_renut_upscale_filter); }
+int UpscaleSharpness() { return REXCVAR_GET(banjo_renut_upscale_sharpness); }  // lp3-nx (2026-12-14, from lp2-nx)
 bool HostMipsOn() {
   static const bool on = REXCVAR_GET(banjo_renut_host_mips);
   return on;

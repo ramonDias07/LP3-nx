@@ -1,6 +1,6 @@
 # lp3-nx t52 (PGO generate): logs + album as usual, then the counts folder /switch/lp3-nx/pgo/ (banjo_pgo_<N>.stream)
 # into pgo-raw\t52 (then: tools\pgo_merge.py pgo-raw\t52 [--gen-build <the instrumented NRO>]).
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 & $py tools\lp3_switch.py pgo pgo-raw\t52
 $p = $LASTEXITCODE

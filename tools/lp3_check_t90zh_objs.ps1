@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 if (-not $env:FILA_JOBS) { Write-Output "FILA_JOBS is not set: run this through the queue (fila.ps1)"; exit 2 }
-$env:BUILD_DIR = "F:\ClaudeAUX\lp3\app-out\switch-pgo-use"
+$env:BUILD_DIR = "<local-path>"
 $env:CMAKE_EXTRA = "-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON"
 $env:JOBS = $env:FILA_JOBS
 $bat = Join-Path (Get-Location) "tools\build_switch.bat"

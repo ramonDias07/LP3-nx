@@ -341,7 +341,7 @@ std::vector<AchievementInfo> KernelState::loaded_achievements() const {
   return achievement_manager_.ListAchievements();
 }
 
-// PortZone names.toml (ports criados, 03/12/2026): at each start, write the title's achievement names next to
+// PortZone names.toml (<local-path>, 03/12/2026): at each start, write the title's achievement names next to
 // the unlock file, so stores like PortZone can show them. Data comes from the user's own default.xex (XDBF).
 // Format: PortZone docs/portzone-json.md#achievements. Written only when the content changed (.tmp + rename).
 namespace {

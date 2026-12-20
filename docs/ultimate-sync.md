@@ -55,7 +55,7 @@ lp3-nx's values. The hook address tables are lp3-nx's own. `d3d.h` and `banjo_sh
 
 ### Build
 
-Build folder `F:\ClaudeAUX\lp3\app-out\switch-sync` (`tools/lp3_build_sync.ps1`, through the queue): 1305 steps, no compile
+Build folder `<local-path>` (`tools/lp3_build_sync.ps1`, through the queue): 1305 steps, no compile
 error, 80 min with 3 jobs, NRO `lp3-nx_teste54_sync.nro` (232,339,653 bytes, SHA256
 `2B15A285569325CC820C5E7361DE79373CB9CEFA9C54A6C07183E83351D9AC21`). One new warning in the base's code
 (`queued.cpp` ShortChunkCopy, `-Wstringop-overflow`, a false positive of the 16-byte memcpy). The worktree needs the

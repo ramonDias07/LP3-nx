@@ -198,17 +198,17 @@ toml in diagnostico\toml\). The t42 crash was KickLocked, not this setting (ESTA
 Set-Location (Split-Path -Parent $PSScriptRoot)
 & "$PSScriptRoot\lp3_build_queue.ps1"
 if ($LASTEXITCODE -ne 0) { Write-Output "build failed"; exit 1 }
-$dst = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\ports criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste46.nro"
-Copy-Item "F:\ClaudeAUX\lp3\app-out\switch\renut.nro" $dst -Force
+$dst = "<local-path> criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste46.nro"
+Copy-Item "<local-path>" $dst -Force
 Write-Output ("package: {0} {1:N0} MB sha256 {2}" -f $dst, ((Get-Item $dst).Length / 1MB), (Get-FileHash $dst -Algorithm SHA256).Hash)
 exit 0
 ```
 `tools/lp3_send_t46.ps1`
 ```
 # lp3-nx t46: NRO (push, old one kept as sd-antigo-teste45-...), lp3_bench.toml (put, read back), toml shadow filter -1.
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$nro = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\ports criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste46.nro"
+$nro = "<local-path> criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste46.nro"
 & $py tools\lp3_switch.py push $nro teste45
 if ($LASTEXITCODE -ne 0) { exit 1 }
 & $py tools\lp3_switch.py put tools\lp3_bench.toml lp3_bench.toml
@@ -218,7 +218,7 @@ exit $LASTEXITCODE
 ```
 `tools/lp3_pull_t46.ps1`
 ```
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 & $py tools\lp3_switch.py pull teste46
 $a = $LASTEXITCODE

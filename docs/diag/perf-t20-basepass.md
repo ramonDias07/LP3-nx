@@ -1,7 +1,7 @@
 # LP3 test 20: why the opaque base-pass pixel shaders cost so much (1501B17E, F5D8193B, 279FEC76, F9804410)
 
 Read-only study. I built nothing and changed no code. To count instructions I compiled single variants with the
-project's own uam (`F:\ClaudeAUX\lp3\lp3-nx-out\deko3d_tools\uam-build\uam.exe`) into the scratchpad. The method is the
+project's own uam (`<local-path>`) into the scratchpad. The method is the
 same as in shader-cost-t14.md.
 
 - L = `trabalho\diagnostico\logs-teste20`. The profile rows come from `t20_prof.py` over `t20_all_concat.log`.

@@ -21,12 +21,13 @@
 REXCVAR_DEFINE_STRING(lp3_gyro_aiming, "off", "LP3/Input",
                       "Gyro aiming: \"aim\" (the controller's motion turns the view while ZL is held), \"always\" or "
                       "\"off\"");
-REXCVAR_DEFINE_INT32(lp3_gyro_sensitivity, 100, "LP3/Input", "Gyro aiming: sensitivity in percent");
+// lp3-nx (2026-12-16, modelo-menu-port 16/12): sensitivity 300% by default, full stick at 120 degrees a second.
+REXCVAR_DEFINE_INT32(lp3_gyro_sensitivity, 300, "LP3/Input", "Gyro aiming: sensitivity in percent");
 REXCVAR_DEFINE_BOOL(lp3_gyro_invert_x, false, "LP3/Input", "Gyro aiming: the horizontal turn reversed");
 REXCVAR_DEFINE_BOOL(lp3_gyro_invert_y, false, "LP3/Input", "Gyro aiming: the vertical turn reversed");
 REXCVAR_DEFINE_INT32(lp3_gyro_deadzone, 24, "LP3/Input",
                      "Gyro aiming: percent of stick travel the game ignores; any turn starts past it");
-REXCVAR_DEFINE_INT32(lp3_gyro_full_speed, 180, "LP3/Input",
+REXCVAR_DEFINE_INT32(lp3_gyro_full_speed, 120, "LP3/Input",
                      "Gyro aiming: the controller's turn speed (degrees a second, before the sensitivity) that gives "
                      "the full stick");
 REXCVAR_DEFINE_BOOL(lp3_gyro_log, false, "LP3/Diagnostics",

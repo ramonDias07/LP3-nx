@@ -16,7 +16,7 @@ param([switch]$NoCentroid)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 # lp3-nx: the usogeral Python (nothing is installed on C: on this machine).
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 # lp3-nx: the PC tree with Renut is app/out/pc-renut (only XenosRecomp and renut_gpu built there).
 if (-not (Test-Path $exe)) { $exe = Join-Path $root "app\out\pc-renut\xenos_recomp\build\XenosRecomp\XenosRecomp.exe" }

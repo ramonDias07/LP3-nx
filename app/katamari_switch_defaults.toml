@@ -195,14 +195,17 @@ renut_gpu_profile = 0.0
 banjo_renut_diag_resolve_trace = false
 banjo_renut_diag_gpu_shaders = false
 target_refreshRate = -1
-banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = true
+banjo_renut_dynamic_resolution_docked = true
 banjo_renut_dynamic_handheld_low = 540
 banjo_renut_dynamic_handheld_high = 720
-banjo_renut_dynamic_docked_low = 720
-banjo_renut_dynamic_docked_high = 1080
-banjo_renut_dynamic_steps = 4
-banjo_renut_dynamic_gpu_ms = 34.5
-banjo_renut_dynamic_up_s = 1.0
+banjo_renut_dynamic_docked_low = 540
+banjo_renut_dynamic_docked_high = 720
+banjo_renut_dynamic_steps = 3
+banjo_renut_dynamic_gpu_ms = 30.0
+sasrt_dynamic_lines_handheld = 45
+sasrt_dynamic_lines_docked = 45
+banjo_renut_dynamic_up_s = 3.0
 banjo_system_core = 1
 banjo_system_core_compiles = false
 banjo_system_core_uam = false  # port 254: compiles on core 2 (the user, 2026-11-22)
@@ -223,3 +226,6 @@ banjo_xma_frame_cache = false
 # lp3-nx (2026-12-03, v0.2 review): Nuts & Bolts' tile-twin merge is unused by Lost Planet 3 (logs-t63: 0 twin lines,
 # one drawing thread) and its hook costs a TLS read, an indirect call and an atomic load on every ring push.
 banjo_renut_tile_twin_merge = false
+# lp3-nx (2026-12-16, The Darkness session): LP3's final composite, compiled in so the render height (540p) holds even
+# when the SD's lp3.toml lacks the line (the SDK default is Nuts & Bolts' hash: the frame would stay at 720p).
+banjo_renut_smaa_after_ps = "C77695D32754A122"

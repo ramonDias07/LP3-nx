@@ -9,7 +9,7 @@
 # 3. lp3_cache_keys.py: keys shared with the SD's bnx5 cache (should be ~all: same GLSL texts) and with t20's bnx4.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $jobs = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 $diag = "..\diagnostico"
 $sd = Join-Path $diag "sd-cache-teste26"

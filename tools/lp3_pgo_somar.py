@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-TOOL = os.path.join(os.environ.get('DEVKITPRO_WIN', 'G:/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/usogeral/devkitpro'),
+TOOL = os.path.join(os.environ.get('DEVKITPRO_WIN', '<local-path>'),
                     'devkitA64/bin/aarch64-none-elf-gcov-tool.exe')
 
 

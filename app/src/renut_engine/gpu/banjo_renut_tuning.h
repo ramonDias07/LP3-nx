@@ -425,7 +425,11 @@ void CountSmaa();  // banjo_renut_smaa: a frame done
 int32_t RenderHeightHandheld();
 int32_t RenderHeightDocked();
 int32_t DisplayHeightDocked();
+int32_t OutputHeightHandheld();  // lp3-nx (2026-12-14): 360/480/540/612/720/1080
+int32_t OutputHeightDocked();    // lp3-nx (2026-12-14): 360/480/540/612/720/900/1080/1440
+uint32_t OutputWidth(int32_t height);  // height*16/9, even (480 -> 854)
 int UpscaleFilter();
+int UpscaleSharpness();  // lp3-nx (2026-12-14, from lp2-nx): CAS sharpness 0..100
 bool HostMipsOn();  // banjo_renut_host_mips (read at start)
 void CountUiUpscale(bool scaled);
 // A UI depth target filled (true), or a draw that kept a depth target smaller than its colour target (false).

@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZSTD = os.environ.get('ZSTD_EXE') or r'G:/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/usogeral/compilacao/msys2-portable/msys2/msys64/usr/bin/zstd.exe'  # lp3-nx: usogeral's, nothing on C:
+ZSTD = os.environ.get('ZSTD_EXE') or r'<local-path>'  # lp3-nx: usogeral's, nothing on C:
 # dmc_devil-nx (4858b474, Phase 3: its 35,734-shader package): the zstd runs of 300 files each, up to 8 at a time instead
 # of one after another. Each file is compressed alone with the same dictionary into a file of its own, so every frame,
 # and the package, is the same. DMC_PACKAGE_PARALLEL=0: one run at a time, as before. (The port's in-memory `zstandard`

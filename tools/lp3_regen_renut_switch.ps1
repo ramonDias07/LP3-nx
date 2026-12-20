@@ -6,10 +6,10 @@
 #   3. tools\renut_switch_shader_cache.py --pc out\lp3_pc_cache -> shader_cache_switch.cpp, spirv_cache.zst
 #   4. check: each binary output must be found, byte for byte, inside the NRO given by -Nro (built from the old folder)
 # Through the queue: fila.ps1 -Nome "Lost Planet 3: refazer renut_switch" -Sessao "Port Lost Planet 3" -Comando "& '<this file>'"
-param([string]$Nro = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\ports criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste63.nro")
+param([string]$Nro = "<local-path> criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste63.nro")
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 Push-Location $root
 try {
     & $py -I tools\deko3d_shader_package.py --glsl out\deko3d_shaders\glsl_opt --out app\out\renut_switch

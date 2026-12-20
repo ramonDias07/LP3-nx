@@ -2,7 +2,7 @@
 # + every variant the lists and logs name (t27p) + the console's own bnx5 records; all taken from the full t27 cache.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $jobs = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 $diag = "..\diagnostico"; $sd = Join-Path $diag "sd-cache-teste26"
 $gen = "out\deko3d_shaders_t27g\deko3d_shaders.bin"

@@ -3,7 +3,7 @@
 # Output out\deko3d_shaders_t27p\deko3d_shaders.bin.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $jobs = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 $diag = "..\diagnostico"; $sd = Join-Path $diag "sd-cache-teste26"
 $out = "out\deko3d_shaders_t27p\deko3d_shaders.bin"

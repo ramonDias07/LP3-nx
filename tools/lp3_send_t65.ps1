@@ -2,9 +2,9 @@
 # test keys: xam_fake_live = true and log_level = "info" (both go away after the test). Through the queue:
 #   fila.ps1 -Nome "Lost Planet 3: enviar t65" -Sessao "Port Lost Planet 3" -Leve -Comando "& '<this file>'"
 $ErrorActionPreference = "Continue"
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $tool = Join-Path $PSScriptRoot "lp3_switch.py"
-$nro = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\ports criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste65.nro"
+$nro = "<local-path> criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste65.nro"
 & $py -I $tool push $nro t64
 if ($LASTEXITCODE -ne 0) { throw "push failed" }
 & $py -I $tool toml xam_fake_live=true

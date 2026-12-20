@@ -45,6 +45,9 @@
 
 namespace renut::gpu {
 uint64_t Lp3FlareDropped();  // render/draw.cpp
+bool DynamicResolutionCanStepDown();  // lp3-nx (from di-nx t53, render/surfaces.cpp): a lower dynamic step is left
+int32_t DynamicResolutionLinesNow();  // the 3D's lines now (0: dynamic resolution off)
+void DynamicResolutionRequestStepDown();  // lp3-nx t95: one step down at the next frame (1 s after the last change)
 }
 
 namespace lp3::bench {
@@ -1277,7 +1280,7 @@ constexpr int64_t kGapNs = 3000000000LL;           // ticks further apart than t
 constexpr double kLoadPct = 99.0;                  // saturated
 constexpr double kCpuLoadPct = 90.0;               // CPU: busiest core at 90 % (user 11/12, as in gears2-nx; same rule)
 // lp3-nx t92: the end stays the rule of three (load at the boost clock x boost / base below the start threshold =
-// the base clock copes), and never while the frame rate is below ~22 fps (user 13/12: no extra margin).
+// the base clock copes), and never while the frame rate is below ~24 fps (user 13/12: no extra margin).
 constexpr int64_t kStartWinNs = 1000000000LL;      // 1 s saturated at the base clock starts a boost
 constexpr int64_t kCheckNs = 3000000000LL;         // a boost is checked again every 3 s
 constexpr int kCores = 3;                          // the cores an application runs on
@@ -1301,8 +1304,8 @@ constexpr int64_t kSummaryNs = 60000000000LL;     // counters line every 60 s
 std::atomic<float> g_avg_ms{0.0f};
 std::atomic<int64_t> g_need_since{0};  // ns since when the average is above the limit, 0 = no need
 // lp3-nx t92 (user 13/12): a drop to ~20 fps starts a boost even when no load reaches its threshold (a heavy corridor
-// held 20 fps with the busiest core under 90 %; a higher clock set by hand gave 25). Only real drops: 22 fps, not 27.
-constexpr float kLowMs = 1000.0f / 22.0f;
+// held 20 fps with the busiest core under 90 %; a higher clock set by hand gave 25). Only real drops: 24 fps (user 13/12 after t92: 22 worked, 24 is better), not 27.
+constexpr float kLowMs = 1000.0f / 24.0f;
 std::atomic<int64_t> g_low_since{0};   // ns since when the average is above kLowMs, 0 = not low
 std::atomic<bool> g_released{false};   // Release .. Resume: the focus is away, the worker sets nothing
 std::atomic<bool> g_active_pub{false};
@@ -1774,7 +1777,39 @@ void TickGpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
       avg = gg.acc.Avg();
       gg.acc.Reset();
       const int64_t low = g_low_since.load(std::memory_order_relaxed);
-      if (avg < kLoadPct && (low == 0 || now - low < kStartWinNs)) return;
+      // lp3-nx (adapted from di-nx t53, the user 20/12): the dynamic resolution steps down first; the boost starts at
+      // the lowest step, when the frame rate is already low (the rule above), or when the dynamic resolution had its
+      // window (kHoldNs) without a step: LP3's budget rises to the CPU side's time (sasrt_dynamic_cpu_aware), so a
+      // saturated GPU may not be over it and the steps would never come; then the boost is the tool left.
+      static int64_t held_since = 0;
+      static int32_t held_lines = 0;
+      if (avg < kLoadPct && (low == 0 || now - low < kStartWinNs)) {
+        held_since = 0;
+        return;
+      }
+      // lp3-nx t95: held with a low frame rate too (it started the boost at once at 720), and each hold asks the
+      // dynamic resolution for a step down; the boost starts at the lowest step.
+      if (renut::gpu::DynamicResolutionCanStepDown()) {
+        renut::gpu::DynamicResolutionRequestStepDown();
+        constexpr int64_t kHoldNs = 6000000000LL;  // one step-down window (5 s after a change) and a margin
+        const int32_t lines = renut::gpu::DynamicResolutionLinesNow();
+        if (held_since == 0 || lines != held_lines) {  // a step taken: the next window starts now
+          held_since = now;
+          held_lines = lines;
+        }
+        if (now - held_since < kHoldNs) {
+          static int held_logged = 0;
+          if (held_logged < 20) {
+            ++held_logged;
+            REXLOG_INFO("[LP3 clock] GPU boost held (load {:.1f}%): dynamic resolution at {} lines steps down first",
+                        avg, lines);
+          }
+          return;
+        }
+        REXLOG_INFO("[LP3 clock] GPU boost after {:.1f} s held: dynamic resolution stayed at {} lines (load {:.1f}%)",
+                    double(now - held_since) / 1e9, lines, avg);
+      }
+      held_since = 0;
     } else {
       const int64_t since = g_need_since.load(std::memory_order_relaxed);
       if (since == 0 || now - since < kNeedNs) return;

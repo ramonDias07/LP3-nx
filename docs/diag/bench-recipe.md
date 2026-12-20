@@ -1,6 +1,6 @@
 # LP3 in-game A/B bench: recipe (Opus, 2026-11-28; to be coded by Sonnet)
 
-R = repo root. Modelled on XMOW's bench: X = G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\Meuprojeto360\X-Men Origins Wolverine\trabalho\xmow-g2 (src\xmow_bench.cpp, src\gow2_menu.cpp, xmow_bench.toml). Open only the XMOW lines named here.
+R = repo root. Modelled on XMOW's bench: X = <local-path> Origins Wolverine\trabalho\xmow-g2 (src\xmow_bench.cpp, src\gow2_menu.cpp, xmow_bench.toml). Open only the XMOW lines named here.
 
 ## Design
 - No new .cpp and no CMake change (a new .cpp reruns the 50-min code generation, app/src/lp3_diag.h). New headers app/src/lp3_bench.h (API) and app/src/lp3_bench_impl.h (engine), the impl `#include`d once at the END of app/src/renut_engine/gpu/banjo_renut_tuning.cpp (app/src is an include root).
@@ -130,7 +130,7 @@ steps = [{ lp3_renut_scene_end = true }, { lp3_renut_scene_end = false }]
 Packaging: copy by hand to /switch/lp3-nx/lp3_bench.toml (send script put).
 
 ## Step G. Build check: queue only
-powershell -NoProfile -ExecutionPolicy Bypass -File G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\fila\fila.ps1 -Nome "Lost Planet 3: build bench" -Sessao "Port Lost Planet 3" -Comando "& '<R>\tools\lp3_build_queue.ps1'"
+powershell -NoProfile -ExecutionPolicy Bypass -File <local-path> -Nome "Lost Planet 3: build bench" -Sessao "Port Lost Planet 3" -Comando "& '<R>\tools\lp3_build_queue.ps1'"
 
 ## Result line format
 [LP3 bench] test 1 'FLARE VEIL SKIP' START: 7 steps, settle 3 s, window 20 s, live

@@ -469,6 +469,9 @@ struct UserDefault {
 constexpr UserDefault kUserDefaults[] = {
     {"banjo_renut_render_height_handheld", "540"}, {"banjo_renut_dynamic_resolution_handheld", "false"},
     {"banjo_renut_render_height_docked", "1080"}, {"banjo_renut_dynamic_resolution_docked", "false"}, {"banjo_renut_smaa", "false"},
+    {"lp3_output_height_handheld", "720"}, {"lp3_output_height_docked", "720"},
+    // lp3-nx (2026-12-14, from lp2-nx): UPSCALER bilinear (as before) and CAS sharpness 0 (as lp2-nx)
+    {"banjo_renut_upscale_filter", "0"}, {"banjo_renut_upscale_sharpness", "0"},
     {"input_xbox_layout", "false"},
     {"frame_cap", "30"}, {"lp3_show_fps", "true"}, {"lp3_cpu_boost_mhz", "1428"}, {"lp3_gpu_boost_mhz", "614"},
     {"banjo_deko3d_compile_wait_boost", "false"},
@@ -645,19 +648,36 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   add(T_FRAMERATE, "frame_cap", false, {Q("30 fps", "30"), Q("60 fps", "60"), Q(kOff, "Off")}, 0,  // lp3-nx (t50): OFF
       Tr(H_FRAMERATE));
   add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
-      {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
-       C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
-      5, Tr(H_HANDHELD));
+      {C("640x360", "360", "360"), C("854x480", "480", "480"), C("960x540", "540", "540"),
+       C("1088x612", "612", "612"), C("1280x720", "720", "720")},  // lp3-nx (2026-12-14): the xmow standard's list
+      4, Tr(H_HANDHELD));
+  add(T_OUT_HANDHELD, "lp3_output_height_handheld", false,
+      {C("640x360", "360", "360"), C("854x480", "480", "480"), C("960x540", "540", "540"),
+       C("1088x612", "612", "612"), C("1280x720", "720", "720"), C("1920x1080 (EXPERIMENTAL)", "1080", "1080")},
+      4, Tr(H_OUT_HANDHELD));
   // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's switch
   // under its fixed resolution; the help says its range (banjo_renut_dynamic_*_low / _high, as set).
   const auto lines = [](const char *key) { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); };
   add(T_DYN_HANDHELD, "banjo_renut_dynamic_resolution_handheld", false, on_off(), 1,
       TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"), lines("banjo_renut_dynamic_handheld_high")));
   add(T_DOCKED, "banjo_renut_render_height_docked", false,
-      {C("1280x720", "720", "720"), C("1408x792", "792", "792"), C("1536x864", "864", "864"),
-       C("1600x900", "900", "900"), C("1664x936", "936", "936"), C("1728x972", "972", "972"),
-       C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
-      5, Tr(H_DOCKED));
+      {C("640x360", "360", "360"), C("854x480", "480", "480"), C("960x540", "540", "540"),
+       C("1088x612", "612", "612"), C("1280x720", "720", "720"), C("1600x900", "900", "900"),
+       C("1920x1080", "1080", "1080")},  // lp3-nx (2026-12-14): the xmow standard's list (+900/1080 docked)
+      6, Tr(H_DOCKED));
+  add(T_OUT_DOCKED, "lp3_output_height_docked", false,
+      {C("640x360", "360", "360"), C("854x480", "480", "480"), C("960x540", "540", "540"),
+       C("1088x612", "612", "612"), C("1280x720", "720", "720"), C("1600x900", "900", "900"),
+       C("1920x1080", "1080", "1080"), C("2560x1440 (EXPERIMENTAL)", "1440", "1440")},
+      4, Tr(H_OUT_DOCKED));
+  // lp3-nx (2026-12-14, from lp2-nx): UPSCALER under OUTPUT (banjo_renut_upscale_filter, read every frame by
+  // render/ui_scale.cpp: no apply on close) and CAS's sharpness (banjo_renut_upscale_sharpness, read every frame)
+  add(T_UPSCALER, "banjo_renut_upscale_filter", false,
+      {C(kOff, "4", "4"), C("Bilinear", "0", "0"), C("Bicubic", "1", "1"), C("CAS", "2", "2"), C("FSR1", "3", "3")}, 1,
+      Tr(H_UPSCALER));
+  add(T_UPSCALE_SHARP, "banjo_renut_upscale_sharpness", false,
+      {C("0%", "0", "0"), C("25%", "25", "25"), C("50%", "50", "50"), C("75%", "75", "75"), C("100%", "100", "100")}, 0,
+      Tr(H_UPSCALE_SHARP));
   add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
       TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
   // lp3-nx (2026-12-10, t88, the user): ONE rumble row (OFF, 25 to 100 %) instead of on/off: input_rumble_strength (sdk
@@ -679,13 +699,14 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     s.push_back(std::move(x));
   };
   row("GYRO AIMING", "lp3_gyro_aiming", {Q(kOff, "off"), Q("WHILE AIMING (ZL)", "aim"), Q("ALWAYS", "always")}, 0,
-      "TURN THE VIEW BY MOVING THE CONSOLE OR THE CONTROLLER (HANDHELD, PRO CONTROLLER OR THE RIGHT JOY-CON)");
+      "TURN THE CONTROLLER (OR THE CONSOLE IN HANDHELD) TO AIM. WHILE AIMING: ONLY WHILE ZL IS HELD. APPLIES LIVE.");
   row("GYRO SENSITIVITY", "lp3_gyro_sensitivity",
       {C("50%", "50", "50"), C("75%", "75", "75"), C("100%", "100", "100"), C("125%", "125", "125"),
-       C("150%", "150", "150"), C("200%", "200", "200"), C("300%", "300", "300")},
-      2, "HOW FAR THE VIEW TURNS FOR EACH MOVE OF THE CONTROLLER");
-  row("GYRO INVERT HORIZONTAL", "lp3_gyro_invert_x", OnOff(), 1, "REVERSES THE GYRO'S LEFT AND RIGHT");
-  row("GYRO INVERT VERTICAL", "lp3_gyro_invert_y", OnOff(), 1, "REVERSES THE GYRO'S UP AND DOWN");
+       C("150%", "150", "150"), C("200%", "200", "200"), C("300%", "300", "300"), C("400%", "400", "400"),
+       C("500%", "500", "500")},
+      6, "HOW FAST THE VIEW TURNS FOR THE SAME MOTION. 100% = 120 DEGREES A SECOND MOVES THE STICK FULLY OVER.");
+  row("GYRO INVERT HORIZONTAL", "lp3_gyro_invert_x", OnOff(), 1, "TURNING THE CONTROLLER LEFT LOOKS RIGHT. APPLIES LIVE.");
+  row("GYRO INVERT VERTICAL", "lp3_gyro_invert_y", OnOff(), 1, "TILTING THE CONTROLLER UP LOOKS DOWN. APPLIES LIVE.");
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
   add(T_MSAA, "msaa_level", false, {C(kOff, "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, 0, Tr(H_MSAA));  // lp3-nx (t50): OFF
   // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly

@@ -1,7 +1,7 @@
 @echo off
 rem lp3-nx: local toolchain in usogeral (no C:, no D:). Called by pc_env.bat and build_switch.bat.
-set "U=G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral"
-set "U_FWD=G:/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/usogeral"
+set "U=<local-path>"
+set "U_FWD=<local-path>"
 rem MSVC 14.52 + Windows SDK 10.0.28000 (portable)
 call "%U%\compilacao\msvc-portable\msvc\setup_x64.bat" >nul || exit /b 1
 rem Python, CMake, Ninja in front of PATH

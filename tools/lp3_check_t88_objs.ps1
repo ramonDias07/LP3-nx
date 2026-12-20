@@ -2,7 +2,7 @@
 # input_system.cpp) in the pgo-use folder: a fast error check, no full build. Through the queue.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$env:BUILD_DIR = "F:\ClaudeAUX\lp3\app-out\switch-pgo-use"
+$env:BUILD_DIR = "<local-path>"
 $env:CMAKE_EXTRA = "-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON"
 $env:JOBS = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 $bat = Join-Path (Get-Location) "tools\build_switch.bat"

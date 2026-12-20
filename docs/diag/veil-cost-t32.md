@@ -1,6 +1,6 @@
 # Lens-flare veil cost (t32): which lever, and a live A/B recipe
 
-R = `G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\Meuprojeto360\Lost Planet 3\trabalho\lp3-nx`. Read-only study, no
+R = `<local-path> Planet 3\trabalho\lp3-nx`. Read-only study, no
 build. M = measured or read from code/shader text, E = estimate, G = guess.
 
 Goal: the "facing the rig's lamps" scene runs 22-25 fps (GPU 39-45 ms, handheld 960x540). `lp3_renut_skip_flare_veil`

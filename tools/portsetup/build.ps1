@@ -1,10 +1,10 @@
-# Compila o portsetup.exe (estatico) com o llvm-mingw de usogeral (o mesmo do instalador do X-Men).
+# Compila o portsetup.exe (estatico) com o llvm-mingw (pasta bin em -LlvmBin ou LLVM_MINGW_BIN) (o mesmo do instalador do X-Men).
 #   powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 [-Clean] [-Jobs N]
 # Saida: bin\portsetup.exe. Objetos em obj\ (os de third_party so refazem se faltarem ou se -Clean).
-# Para longa duracao use a fila:  fila.ps1 -Nome "instalador-generico: build" -Sessao "Instalador Generico" -Comando "& '<este arquivo>'"
-param([switch]$Clean, [int]$Jobs = 0)
+param([switch]$Clean, [int]$Jobs = 0, [string]$LlvmBin = $env:LLVM_MINGW_BIN)
 $ErrorActionPreference = 'Stop'
-$L = 'G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\compilacao\llvm\llvm-mingw-20261020-ucrt-x86_64\bin'
+if (-not $LlvmBin) { throw 'Set -LlvmBin or LLVM_MINGW_BIN to the llvm-mingw bin folder' }
+$L = $LlvmBin
 $cc = "$L\clang.exe"; $cxx = "$L\clang++.exe"
 $root = $PSScriptRoot; $src = "$root\src"; $tp = "$src\third_party"; $obj = "$root\obj"; $bin = "$root\bin"
 if ($Jobs -le 0) { $Jobs = if ($env:FILA_JOBS) { [int]$env:FILA_JOBS } else { [Math]::Max(1, [Environment]::ProcessorCount - 1) } }

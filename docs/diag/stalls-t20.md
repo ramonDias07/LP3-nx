@@ -5,7 +5,7 @@ This is a read-only investigation. No code was changed, nothing was built and no
 Inputs:
 - `trabalho/diagnostico/logs-teste20/`: `t20_all_concat.log` (72.8 MB), `t20_timeline.txt`, `logs/rex/banjo_profiler.log`, `deko3d*.txt|log`, `lp3_diag/`
 - toml backup `diagnostico/toml/lp3-20261126-152736.toml`
-- build `c64403de46+changes`: `F:/ClaudeAUX/lp3/app-out/switch/renut` (NRO sha256 65694a1b…, the same as the one on the SD)
+- build `c64403de46+changes`: `<local-path>` (NRO sha256 65694a1b…, the same as the one on the SD)
 
 Method: I put the stall-watchdog dumps in `banjo_profiler.log` through `tools/switch-cpu-profile.py --elf .../renut`, so every
 offset now has a function name. I then matched each dump to the 10 s reports by its duration ("frames resumed after N s",

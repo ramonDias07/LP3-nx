@@ -32,6 +32,7 @@
 #include <rex/audio/xma/context.h>  // blur-nx 1.0.2 (issue #9): LimitXmaFrameCache (the governor)
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-21, from sa2-nx 1.0.3.1): Deko3DSetSwapChainSize
+extern "C" void RexSwitchPerfResolution(unsigned w, unsigned h);  // lp3-nx (2026-12-14): sdk switch_perf.cpp
 #endif
 #if defined(__SWITCH__)
 #include <switch.h>
@@ -65,6 +66,10 @@ REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
 
 // ssasr-nx (2026-11-26, batch 4 #17): CaptureStackHeaders latches it (banjo_renut_tuning.cpp defines it).
 REXCVAR_DECLARE(bool, blur_renut_stack_surface_headers);  // banjo_renut_tuning.cpp
+
+namespace lp3::clock {
+bool GpuActive();  // lp3-nx (from di-nx t53): app/src/lp3_bench_impl.h (the GPU boost is on)
+}
 
 namespace renut::gpu {
 
@@ -481,6 +486,9 @@ REXCVAR_DEFINE_BOOL(sasrt_memory_emergency, true, "SASRT/Graphics",
                     "looks, dynamic resolution a step down) instead of waiting for the governor's next look")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::atomic<bool> g_dynamic_emergency_step{false};
+// lp3-nx t95 (2026-12-20): a boost (lp3_bench_impl.h) would start while a lower dynamic step is left: one step down
+// first. The boost starts only at the lowest step, so a heavy scene runs as the lowest height fixed would.
+std::atomic<bool> g_dynamic_boost_request{false};
 REXCVAR_DEFINE_INT32(sasrt_spare_stacks_idle_s, 60, "SASRT/Graphics",
                      "The guest thread stacks kept for the next threads (switch_thread_stack_pool) go back to the heap "
                      "once no guest thread has been made for this many seconds; 0 keeps them unless memory is low")
@@ -859,12 +867,18 @@ void LatchResolutionScaleLocked() {
     scale = (without_list || g_frames_without_composite < kMenuFrames) ? render_scale : display_scale;
 #if defined(PLUME_DEKO3D)
     // The swapchain at the display's size (from sa2-nx 1.0.3.1): the present scales the frame to it.
+    // lp3-nx (2026-12-13): handheld OUTPUT RESOLUTION 540 = a 960x540 swapchain (lp3_output_height_handheld)
+    // lp3-nx (2026-12-14): every OUTPUT RESOLUTION of the menu standard (xmow); the hardware overlay is told the size
+    // (RexSwitchPerfResolution, as xmow's nucleo.cpp does when it makes the swapchain)
+    const int32_t output =
+        docked ? banjo::renut_gpu::OutputHeightDocked() : banjo::renut_gpu::OutputHeightHandheld();
     static int32_t last_display = 0;
-    if (last_display != display) {
-      last_display = display;
-      plume::Deko3DSetSwapChainSize(display == 1080 ? 1920u : 1280u, display == 1080 ? 1080u : 720u);
-      RGPU_INFO("[renut] {} mode: the swapchain at {}", docked ? "docked" : "handheld",
-                display == 1080 ? "1920x1080" : "1280x720");
+    if (last_display != output) {
+      last_display = output;
+      const uint32_t out_h = uint32_t(output), out_w = banjo::renut_gpu::OutputWidth(output);
+      plume::Deko3DSetSwapChainSize(out_w, out_h);
+      RexSwitchPerfResolution(out_w, out_h);
+      RGPU_INFO("[renut] {} mode: the swapchain at {}x{}", docked ? "docked" : "handheld", out_w, out_h);
     }
 #endif
   }
@@ -1067,6 +1081,22 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
                     "targets free above sasrt_memory_low_mb (the 3D's set now times the pixel ratio)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// lp3-nx (from di-nx t53, the user 20/12: "igual em DI"): the dynamic resolution has a lower step to take (its switch
+// is on, a range of 2 steps or more, not at the lowest). lp3_bench_impl.h holds the GPU boost while so.
+bool DynamicResolutionCanStepDown() {
+  const int count = g_dynamic_active.load(std::memory_order_relaxed);
+  return count >= 2 && std::clamp(g_dynamic_step.load(), 0, count - 1) > 0;
+}
+void DynamicResolutionRequestStepDown() {
+  g_dynamic_boost_request.store(true, std::memory_order_relaxed);
+}
+int32_t DynamicResolutionLinesNow() {
+  const int count = g_dynamic_active.load(std::memory_order_relaxed);
+  if (count < 1)
+    return 0;
+  return g_dynamic_steps[g_dynamic_docked ? 1 : 0][std::clamp(g_dynamic_step.load(), 0, count - 1)];
+}
+
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
@@ -1091,7 +1121,11 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int32_t *heights = g_dynamic_steps[mode];
   const double current = double(heights[step]);
   double budget = DynamicGpuMs();
+  const double base_budget = budget;
   // sasrt-nx (2026-11-09, sasrt_dynamic_cpu_aware; port 52): the CPU side's time a frame, when longer, as the budget.
+  // lp3-nx t95 (2026-12-20, as lp2-nx t72; the user: "a dinamica ativa muito mais boost" than 540 fixed): raised at most
+  // to the 30 fps frame (33.3 ms). Above it the GPU kept a height over the frame while the CPU was slow too: the frame
+  // rate fell, and the low frame rate starts both boosts.
   static const bool cpu_aware = REXCVAR_GET(sasrt_dynamic_cpu_aware);
   if (cpu_aware) {
     static double cpu_average = 0.0;
@@ -1099,11 +1133,13 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
     const double cpu_side = std::max(fs.render_thread_known ? fs.render_thread_ms : 0.0, fs.cpu_ms);
     if (cpu_side > 0.0)
       cpu_average = cpu_average > 0.0 ? cpu_average * 0.94 + cpu_side * 0.06 : cpu_side;
-    budget = std::max(budget, cpu_average);
+    budget = std::max(budget, std::min(cpu_average, 1000.0 / 30.0));
   }
   // sasrt-nx (2026-11-09, sasrt_dynamic_up_room_ms): the predicted time a step up must stay at or under.
   static const double up_room = REXCVAR_GET(sasrt_dynamic_up_room_ms);
-  const double up_limit = up_room > 0.0 ? budget - up_room : budget * 0.85;
+  // lp3-nx t95 (as lp2-nx t72): from banjo_renut_dynamic_gpu_ms itself, not the CPU-raised budget (a slow CPU frame let
+  // the next height be predicted up to the CPU's time and taken, onto a GPU at the boost's load).
+  const double up_limit = up_room > 0.0 ? base_budget - up_room : base_budget * 0.85;
   // The time a step is predicted to take: the average times the pixel ratio.
   const auto predicted = [&](int s) {
     const double r = double(heights[s]) / current;
@@ -1122,6 +1158,11 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   } else if (step > 0 && banjo::renut_gpu::MemoryCritical() &&
              (since >= 2.0 || g_dynamic_emergency_step.exchange(false, std::memory_order_relaxed))) {
     next = step - 1;  // sasrt-nx (2026-11-09, sasrt_memory_governor; port 58): a smaller set of targets for the heap
+  } else if (step > 0 && since >= 1.0 && g_dynamic_boost_request.exchange(false, std::memory_order_relaxed)) {
+    // lp3-nx t95: a boost asked (the GPU saturated or the frame rate low for 1 s): one step down, before any boost.
+    // The GPU's average may still be under the budget then (a saturated GPU near 33 ms, the budget 30-33 ms), so the
+    // rule below alone never came and the boost started at 720 (the user: more boost than 540 fixed, same scene).
+    next = step - 1;
   } else if (step > 0 && since >= 5.0 && average > budget) {
     next = 0;
     for (int s = step - 1; s >= 0; --s) {
@@ -1146,7 +1187,10 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
                   "{} MB (sasrt_dynamic_up_memory)", heights[step + 1], free_mb, need_mb,
                   banjo::renut_gpu::MemoryLowMarkMb());
     }
-    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !memory_ok)  // port 58: the governor
+    // lp3-nx (from di-nx t53): no step up while the GPU boost is on (its faster frames are the boost's, not room at
+    // the base clock); the boost ends by its own rule, then the steps go up.
+    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !memory_ok ||
+        lp3::clock::GpuActive())  // port 58: the governor
       fits_since = now;
     if (since >= up_seconds && std::chrono::duration<double>(now - fits_since).count() >= up_seconds) {
       next = step + 1;

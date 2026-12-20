@@ -5,7 +5,7 @@
 param([Parameter(Mandatory)][string]$From)
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $jobs = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 $args2 = @("tools\deko3d_variant_cache.py", "--generic", "--round-guess", "--sasrt-guess", "--jobs", $jobs,
            "--merge", (Join-Path $From "deko3d_shaders.bin"))

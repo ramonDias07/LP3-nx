@@ -2,10 +2,10 @@
 # pgo-use folder: a fast error check before the full build. Through the queue.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$env:BUILD_DIR = "F:\ClaudeAUX\lp3\app-out\switch-pgo-use"
+$env:BUILD_DIR = "<local-path>"
 $env:CMAKE_EXTRA = "-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON"
 $env:JOBS = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
-$k = "rexglue-sdk/src/system/CMakeFiles/rexruntime.dir/G_/Games/Emuladores/Nintendo/NintendoSwitch/Jogos/Meuprojeto360/Lost_Planet_3/trabalho/lp3-nx/sdk/src/kernel/xam"
+$k = "<local-path>"
 $t = @(
  "CMakeFiles/renut.dir/src/game_menu.cpp.obj",
  "rexglue-sdk/src/system/CMakeFiles/rexruntime.dir/xam/user_profile.cpp.obj",

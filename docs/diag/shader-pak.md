@@ -156,7 +156,7 @@ After `tools/lp3_shaders_all.ps1` has finished every batch (b00-b13 with `done.t
 task. The script reads `FILA_JOBS`.
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\fila\fila.ps1 -Nome "Lost Planet 3: shader pak" -Sessao "Port Lost Planet 3" -Comando "& 'G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe' -I 'G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\Meuprojeto360\Lost Planet 3\trabalho\lp3-nx\tools\lp3_shader_pak.py' --expect 81969 --check-table 'G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\Meuprojeto360\Lost Planet 3\trabalho\lp3-nx\out\lp3_pc_cache\renut_gpu\shader_cache.cpp'"
+powershell -NoProfile -ExecutionPolicy Bypass -File <local-path> -Nome "Lost Planet 3: shader pak" -Sessao "Port Lost Planet 3" -Comando "& '<local-path>' -I '<local-path> Planet 3\trabalho\lp3-nx\tools\lp3_shader_pak.py' --expect 81969 --check-table '<local-path> Planet 3\trabalho\lp3-nx\out\lp3_pc_cache\renut_gpu\shader_cache.cpp'"
 ```
 
 - **Output.** `out/shader_pak/shaders_all.pak`. It is written to `.tmp` names and moved into place only when whole.

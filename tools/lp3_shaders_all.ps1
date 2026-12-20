@@ -6,10 +6,13 @@
 # marked done.txt when its glsl_opt is complete, so a new run resumes at the first unfinished batch. At the end the
 # batches are merged into out\deko3d_shaders_all\{spirv,glsl_opt}. One queue task:
 #   fila.ps1 -Nome "Lost Planet 3: shaders todos" -Sessao "Port Lost Planet 3" -Limite 1500 -Comando "& '<this file>'"
-param([int]$BatchSize = 6000, [int]$Tries = 2, [int]$MaxBatches = 0, [string]$BatchDir = "shaders_all_batches")
+# lp3-nx (2026-12-18): -Only <file of shader names, one a line, e.g. ps_001BF127FE03324F> translates just those, into
+# -FinalDir (a subset for the installer list, not the 82k again).
+param([int]$BatchSize = 6000, [int]$Tries = 2, [int]$MaxBatches = 0, [string]$BatchDir = "shaders_all_batches",
+      [string]$Only = "", [string]$FinalDir = "deko3d_shaders_all")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 if (-not (Test-Path $exe)) { $exe = Join-Path $root "app\out\pc-renut\xenos_recomp\build\XenosRecomp\XenosRecomp.exe" }
 if (-not (Test-Path $exe)) { throw "no XenosRecomp" }
@@ -17,7 +20,7 @@ $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_
 $extracted = Join-Path (Split-Path -Parent $root) "diagnostico\shaders-extraidos"
 $dump = Join-Path $root "out\renut_shader_dump_all"
 $batches = Join-Path $root ("out\" + $BatchDir)
-$final = Join-Path $root "out\deko3d_shaders_all"
+$final = Join-Path $root ("out\" + $FinalDir)
 $jobs = if ($env:FILA_JOBS) { [int]$env:FILA_JOBS } else { 4 }
 New-Item -ItemType Directory -Force $dump, $batches, $final | Out-Null
 $ErrorActionPreference = "Continue"
@@ -27,6 +30,10 @@ function Get-Min { "{0:N0} min" -f ((Get-Date) - $t0).TotalMinutes }
 robocopy $extracted $dump *.bin /XO /NJH /NJS /NFL /NDL /R:1 /W:1 /XJ | Out-Null
 robocopy (Join-Path $root "out\renut_shader_dump") $dump *.bin /XO /NJH /NJS /NFL /NDL /R:1 /W:1 /XJ | Out-Null
 $all = @(Get-ChildItem $dump -Filter *.bin | Sort-Object Name)
+if ($Only) {
+    $want = @{}; foreach ($l in Get-Content $Only) { if ($l.Trim()) { $want[$l.Trim().ToLower() + ".bin"] = 1 } }
+    $all = @($all | Where-Object { $want.ContainsKey($_.Name.ToLower()) })
+}
 $n = [math]::Ceiling($all.Count / $BatchSize)
 if ($MaxBatches -gt 0) { $n = [math]::Min($n, $MaxBatches) }
 Write-Output ("dump: {0} shaders, {1} batches of {2}, jobs {3}" -f $all.Count, $n, $BatchSize, $jobs)

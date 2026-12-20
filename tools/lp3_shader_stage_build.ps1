@@ -4,7 +4,7 @@
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Prefixes)
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$py = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\usogeral\python-3.13.16\python.exe"
+$py = "<local-path>"
 $from = Join-Path (Split-Path -Parent (Get-Location)) "diagnostico\shaders-extraidos"
 & $py -I tools\lp3_shader_stage.py --from $from --dump out\renut_shader_dump @Prefixes
 if ($LASTEXITCODE -ne 0) { Write-Output "lp3_shader_stage.py failed ($LASTEXITCODE)"; exit 1 }

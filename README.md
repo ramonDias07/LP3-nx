@@ -1,193 +1,157 @@
-# LP3-nx — Lost Planet 3 para Nintendo Switch
+<h1 align=center>renut_nx_ultimate_base</h1>
 
-Port homebrew não oficial de **Lost Planet 3** para Nintendo Switch, a partir da edição de Xbox 360. O ReXGlue recompila
-o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um renderizador no nível do Direct3D sobre deko3d, na
-versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
+<p align=center>The Renut renderer for Nintendo Switch ports of Xbox 360 games, with every universal fix and optimisation of the ports so far in one place.</p>
+
+Each Switch port of an Xbox 360 game here (Banjo-Kazooie: Nuts & Bolts, Kameo, Halo 3, Viva Piñata, Ridge Racer 6, Sonic &
+All-Stars Racing Transformed, Blur, Pac-Man CE DX, Bangai-O HD and the others) carries its own copy of
+[reNut](https://github.com/masterspike52/reNut)'s Direct3D-level renderer on deko3d, and each copy fixed things the others
+never met. This repository puts them together: [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx) 1.0.1 with
+the universal fixes and optimisations of the other ports applied to it, port by port, each with its source, its tests and
+its switch. A new port starts from here instead of from one game's copy.
 
 > [!NOTE]
-> **Versão 0.4 lançada: [baixar a release v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4).** Novo: chinês
-> simplificado completo (download à parte, `chinese.dat`), mira por giroscópio, menu do port por assunto, boost também por queda de
-> FPS e correção das listras roxas/congelamentos. O instalador continua o da v0.3. Quem já tem a v0.3 troca o `lp3-nx.nro` e o
-> `lp3_padrao.toml`. Multiplayer online experimental pelo servidor do Xenia Canary Netplay desde a v0.3. Testado até aqui:
-> as missões iniciais foram jogadas do começo até a área da caverna do Diaz; as missões seguintes ainda não foram testadas.
+> As checked in, this builds **Beautiful Katamari**: the game layer (code generation manifest, hooks, keys, hand-written
+> functions) is katamari-nx's. The renderer, the shader translator, plume, the SDK and the tools are the shared part. You
+> need your own copy of a game to build anything; this repository holds no game files and no code generated from a game.
 
-[Download v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4) · [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
+## What's in it
 
-## Créditos e referências
+Every fix, with its source port and commit, the evidence for it, how it was tested here and its switch, is in
+[docs/ultimate-fixes.md](docs/ultimate-fixes.md); [docs/changelog.md](docs/changelog.md) has one line per port. In short:
 
-**Como eu trabalho:** na verdade sou mais um Dr. Frankenstein. Pego técnicas e partes de vários ports, encaixo e crio o que ainda falta para cada jogo rodar. Os maiores ganhos vêm de quem cria do zero: **ChanseyIsTheBest** (a base renut_nx, por trás de quase todos os ports novos de 360) e **StevensND** (NFSMW-NX, LM-NX, Gears-NX e anos de mods e patches de 60 fps para Switch). Sem eles, quase nada aqui rodaria tão bem, nem chegaria aqui tão rápido. Obrigado! Este port é feito sobre a renut_nx_ultimate_base do ChanseyIsTheBest, com a camada Horizon do SDK que veio do NFSMW-NX do StevensND.
+<div align="center">
 
-> **How I work:** honestly, I'm more of a Dr. Frankenstein. I take techniques and pieces from many ports, fit them together, and create whatever is still missing for each game to run. The biggest gains come from people who build things from scratch: **ChanseyIsTheBest** (the renut_nx base behind almost all the new 360 ports) and **StevensND** (NFSMW-NX, LM-NX, Gears-NX, and years of Switch mods and 60 fps patches). Without them, almost nothing here would run as well as it does, or get here so fast. Thank you! This port is built on ChanseyIsTheBest's renut_nx_ultimate_base, with the Horizon SDK layer from StevensND's NFSMW-NX.
+| Area | What the base has | From |
+| --- | --- | --- |
+| Clipping, geometry, depth | the user clip enable at every command list, the game's clip plane for every vertex shader, both cull bits, vertex kill only when every vertex is killed; strip restarts, export-only shaders, finite vertex floats, missing inputs; the game's depth bias, compressed depth decompressed before a read, the EDRAM depth restore; `invariant gl_Position` so depth-equal passes cover the same pixels | rr6-nx, kameo-nx, vivapinata-nx, keflings-nx, halo3-nx, sasrt-nx, dishonored-nx |
+| Textures, targets, resolves | the fetch constant over SetTexture's pointer, fetch signs, exponents and integer formats, volumes, DXT3A; Kameo's hand-overs, gamma targets, 16-bit fixed targets, one EDRAM view through another, resolves that keep their target, occlusion queries; the 7e3 clamp; zero-level textures watched until their data comes | rr6-nx, kameo-nx, halo3-nx, sasrt-nx, vivapinata-nx, blur-nx, dishonored-nx |
+| Command buffers, memexport | replays inheriting the running device, recorded shader binds, memexport in place, tiles run once for every predicated tile | halo3-nx, sasrt-nx, vivapinata-nx |
+| Shader translator and passes | each fetch's own filters and LOD bias, the cube op, tessellation, indexed literals, raw vertex fetch; the fetch spec, plain fetches, the shader rounds (GPU items with in-run A/B targets), early alpha kill, the vertex fetch types | vivapinata-nx, kameo-nx, sasrt-nx, banjo-nx, feedingfrenzy-nx, dishonored-nx |
+| Renderer speed | small captures, the stream cache, NEON delta masks, the texture memo, specialised pipelines, resolves skipped or copied, the render queue as a lock-free ring, dynamic resolution, SMAA | bangaio-nx, kameo-nx, sasrt-nx, vivapinata-nx, sa2-nx, dishonored-nx |
+| Generated code and machine copies | the post-codegen passes (flush-mode flow, single floats, vector forms, dcbz as DC ZVA, stack forwarding); machine copies of hot functions in place, with whole-program register liveness and a guard that compares them with the original | banjo-nx, sa2-nx, sasrt-nx, blur-nx, katamari-nx |
+| Memory, threads, audio, SDK | a memory governor, guest thread stacks pooled (8 MB each), the SDK in the Switch's LTO and PGO, event waits on an address, lock-free XMA kicks (off), the XMA frame cache, rumble, guest sign-in for players 2-4, the time asleep not reaching the game, multi-disc games, LZ4-packed game files | sasrt-nx, blur-nx, feedingfrenzy2-nx, mk9-nx, ds3-nx, LostOdysseyRecomp |
 
-### Jogo original
+</div>
 
-- **Lost Planet 3** foi desenvolvido pela **Spark Unlimited** e publicado pela **Capcom** (2013). O jogo usa a
-  **Unreal Engine 3** da **Epic Games**.
+Each fix keeps its source port's switch name. Nearly all are on by default; [docs/off-by-default.md](docs/off-by-default.md)
+lists the ones that are not and why (a fix one game needs that breaks another's picture, a faster form that is not exact,
+a speed-up the console measured as slower, a trial). Any of them can be set from a game's toml.
 
-O jogo, os personagens, a arte, a música, as vozes e o design pertencem a essas empresas e às equipes que os criaram. Se
-você gosta deste port, apoie as versões oficiais.
+## Defaults a new port settles
 
-### Port e ferramentas
+- **SMAA is on** (`banjo_renut_smaa`) but runs only right after the draw whose pixel shader is listed in
+  `banjo_renut_smaa_after_ps`: until a game lists its own final composite (the last full-screen draw before the HUD), the
+  10 s log line says "SMAA ... 0 frames". `banjo_renut_diag_draw_log_s` logs a frame's draws to find it.
+- **MSAA is off** (`msaa_level` 1). A game's own sample count changes its picture: the port's decision.
+- **The keys of off-by-default.md section 1** fix one game's picture and break another's: a game turns one on only after
+  its own comparison shows the same fault.
+- **The machine copies' register liveness** relies on the 360 calling convention: check it on the game with
+  `tools/cc_entry_census.py` and `tools/cc_exit_census.py` ([docs/building.md](docs/building.md)).
+- **Guest thread stacks are 8 MB** (`switch_guest_stack_mb`); a game with deep recursion sets 16.
+- **Translator and pass changes** take effect when the game's shader package is made again; before a console
+  measurement, build its DKSH cache (`tools/deko3d_variant_cache.py`) so a first run does not compile while it draws.
 
-- **ChanseyIsTheBest** pela [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), a base
-  deste port, e pelo [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx). A base reúne as correções e otimizações
-  de vários ports (Banjo, Kameo, Halo 3, Viva Piñata, Ridge Racer 6, Sonic & All-Stars Racing Transformed, Blur,
-  Dishonored e outros).
-- **masterspike52** pelo [reNut](https://github.com/masterspike52/reNut), o renderizador no nível do Direct3D.
-- **BanhMi93P** pelo [deadpool-nx](https://github.com/BanhMi93P/deadpool-nx), referência de port de Unreal Engine 3
-  sobre o reNut.
-- **StevensND** pelo [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), de onde vem a camada Horizon do SDK usada pela
-  base, e pela recomendação de usar a renut_nx_ultimate_base.
-- **AdrianCassar** pelo [Xenia Canary Netplay](https://github.com/AdrianCassar/xenia-canary) e pelo servidor de salas
-  [Xenia-WebServices](https://github.com/AdrianCassar/Xenia-WebServices), base do multiplayer online.
-- **3DM** pela tradução chinesa do Lost Planet 3 (o que faltava foi traduzido para este port), e a fonte
-  [Noto Sans SC](https://github.com/notofonts/noto-cjk) (SIL Open Font License).
-- **Thomas Bernard** pelo [miniupnpc](https://github.com/miniupnp/miniupnp) (licença BSD), usado para abrir as portas no roteador por UPnP.
-- **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e **hedge-dev** pelo
-  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
-- **Ferramentas do instalador:** [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
-  [uam](https://github.com/devkitPro/uam), [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler),
-  [zstd](https://github.com/facebook/zstd), [xxHash](https://github.com/Cyan4973/xxHash),
-  [libmspack](https://github.com/kyz/libmspack) e [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
+## State
 
-Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+> [!WARNING]
+> **The base itself (Beautiful Katamari) has not run on a real console.** Ridge Racer 6 has, on the base
+> (2026-11-08: [docs/ultimate-fixes.md](docs/ultimate-fixes.md), "Ridge Racer 6 on the console"), and most later
+> ports carry their source port's console measurements.
 
-## Instalação
+- Every port builds for the Switch (the everyday NRO, a guard NRO and an LTO + PGO NRO) and for the PC.
+- Each was tested here with Beautiful Katamari: the PC verify (the CPU verify and the guard on every machine copy:
+  0 differences), Ryujinx runs, the shader difftests for the shader passes, as its row in ultimate-fixes.md says. Menus,
+  the hub and a new game through to the practice room run with no errors logged, and the Switch build's picture matches
+  the PC's.
+- Katamari does not record command buffers, use memexport, draw 7e3 targets or bind textures by fetch constant alone, so
+  the fixes for those are only build-tested here; their source ports tested them.
+- The PGO profile in `pgo/` is katamari-nx 1.0.0's (the hooked form, no SDK counts); `pgo-inplace/` (the in-place copies'
+  profile) is empty: a port trains its own.
 
-A [release v0.4](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4) tem o port e o chinês; o instalador continua o da
-[release v0.3](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.3):
+## Starting a port from it
 
-| Arquivo | Conteúdo |
+[docs/porting-a-360-game-prompt.md](docs/porting-a-360-game-prompt.md) is the whole order of work, as a prompt for a
+coding-agent session. In short:
+
+1. Swap the game layer: `app/renut_manifest.toml` (the code generation config), the game's keys and fixes
+   (`app/src/katamari_*`, `app/src/cpu/hot`), its tomls (`app/katamari_switch*.toml`, `tools/make_katamari_tomls.py`,
+   `dist/switch/katamari-nx`) and its icon.
+2. Bind the D3D hooks to your game's own functions. They are bound to Katamari's addresses (XDK 2.0.5632); a game on
+   another XDK needs its own device layout ([docs/xdk-notes.md](docs/xdk-notes.md) has what ports at XDK 2.0.11164 met).
+   Some hook bodies wait for a game's own function ([docs/ultimate-fixes.md](docs/ultimate-fixes.md), "Needs the game's
+   own function address").
+3. Build as [docs/building.md](docs/building.md) describes: the PC build first (it runs the code generator and the
+   post-codegen steps, and builds the shader translator), then the shaders, then the NRO; then the tests.
+4. Settle the defaults above, then make its web installer from
+   [renut_nx_ultimate_installer](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_installer).
+
+## Build
+
+Windows, LLVM clang and the VS Build Tools for the PC build; devkitA64, libnx and deko3d from
+[devkitPro](https://devkitpro.org) for the Switch; Python; and your own copy of the game. The whole process is in
+[docs/building.md](docs/building.md).
+
+<div align="center">
+
+| Folder | Contents |
 | --- | --- |
-| `lp3-nx-v0.4.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e CHANGES.txt. |
-| `lp3-nx-chinese-v0.4.zip` | `switch/lp3-nx/chinese.dat`: texto e fonte do chinês simplificado. Opcional; depois escolha "Chinese 中文" em LANGUAGE. |
-| `lp3-nx-installer-v0.3.zip` | Instalador para Windows (`portsetup.exe`), com a lista de shaders maior (33977). Não precisa de Python nem de compilar. |
+| `app/` | The game layer and the renderer (`app/src/renut_engine/gpu`), the shader translator (`app/thirdparty/reblue-XenosRecomp`), plume, the CMake project ([app/README.md](app/README.md)) |
+| `sdk/` | ReXGlue SDK with the Horizon layer and the code generator changes |
+| `tools/` | Code generation steps, build and test scripts, shader tools, the difftests (`tools/difftest`) |
+| `pgo/` | katamari-nx's PGO profile (counts of which code ran, no game code or data) |
+| `dist/` | The settings of the test builds |
+| `docs/` | The documentation (below; [docs/README.md](docs/README.md) is its index) |
+| `shaders/` | masseffect-nx's old shader tools, not used by Renut's build ([shaders/README.md](shaders/README.md)) |
 
-1. Copie a pasta `switch` do `lp3-nx-v0.4.zip` (e, se quiser chinês, a do `lp3-nx-chinese-v0.4.zip`) para a raiz do cartão SD.
-2. No PC (Windows 10/11 x64, ~25 GB livres, 8 GB de RAM), rode o `portsetup.exe` com o seu próprio dump do disco de Xbox
-   360 (sem title update). Ele gera os arquivos do jogo e os caches de shaders (`shaders_all.pak`, `deko3d_shaders.bin`).
-   Leva cerca de 3 a 4 horas. Os passos estão no `README.txt` do instalador.
-3. Copie a pasta `switch` gerada para o SD, juntando com a do passo 1.
-4. Abra o `lp3-nx.nro` (de preferência por um forwarder).
+</div>
 
-**Menu do port:** `+` e `−` juntos. Resolução (portátil/dock), resolução dinâmica, SMAA, botões no layout do Xbox, limite
-de 30/60 FPS, contador de FPS, boost de CPU/GPU, idioma, vibração, mira por giroscópio e aviso de compilação de shaders, separados
-por assunto. **RESTORE
-DEFAULTS** volta para o `lp3_padrao.toml` (a configuração recomendada) e **FACTORY SETTINGS** para os valores de fábrica;
-os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
+## Documentation
 
-**Relatar um bug:** no `lp3.toml`, mude `log_level` para `"info"`, repita o problema e abra uma
-[issue](https://github.com/ramonDias07/LP3-nx/issues) com a pasta `switch/lp3-nx/logs`, o seu `lp3.toml` e, se houver,
-`crash_reports`/`fatal_reports`. Depois volte `log_level` para `"off"`.
-
-## Estado do port
-
-| Área | Estado (v0.4) |
+| Page | What it is |
 | --- | --- |
-| Progresso | Missões iniciais (local do acidente, primeiras missões da base e dos postos) até a área da caverna do Diaz. As missões seguintes ainda não foram testadas. |
-| Desempenho | No modo portátil, com o `lp3.toml` da release (limite de 30 FPS): gameplay quase sempre a 30 FPS, com quedas para ~27 em cenas com muitas explosões e luzes. Os menus podem ficar um pouco abaixo de 30. O modo dock ainda não foi bem testado. Não precisa de overclock: quando o jogo fica pesado, o port sobe por pouco tempo a CPU (1428 MHz) e a GPU (614 MHz) e depois volta ao clock que estava em uso. Os valores do boost podem ser mudados no menu do port. |
-| Save | Salvar, carregar e reiniciar no checkpoint funcionam. |
-| Estabilidade | Nenhum travamento nas últimas sessões de teste. |
-| Som | OK. |
-| Problemas conhecidos | Alguns efeitos de luz e lens flare podem aparecer através das paredes ou piscar. Cenas pesadas de explosão e fogo baixam o FPS. Na primeira vez em cada área pode haver engasgos enquanto os shaders compilam (um aviso aparece na tela, e melhora conforme o cache enche). Carregamentos longos (~15 s ao recarregar um checkpoint). |
+| [docs/README.md](docs/README.md) | The index: where to start for each task, and what each page is |
+| [docs/building.md](docs/building.md) | Building, code generation, the shaders, the Switch builds, PGO, the installer, tests |
+| [docs/porting-a-360-game-prompt.md](docs/porting-a-360-game-prompt.md) | Starting a new port from the base: the order of work and the rules |
+| [docs/ultimate-fixes.md](docs/ultimate-fixes.md) | Every fix the base took, with its source, evidence, tests and switch |
+| [docs/changelog.md](docs/changelog.md) | One line per port |
+| [docs/off-by-default.md](docs/off-by-default.md) | The switches that are off by default, and why |
+| [docs/optimising-functions.md](docs/optimising-functions.md) | The hot-function method: machine copies and hand-written natives (Katamari's numbers) |
+| [docs/hand-and-machine-optimising-guide.md](docs/hand-and-machine-optimising-guide.md) | sasrt-nx's guide to the same, with its later tools |
+| [docs/sasrt-batch-cc2.md](docs/sasrt-batch-cc2.md) | The machine copies' register liveness and stack forwarding, and the calling-convention traps |
+| [docs/xdk-notes.md](docs/xdk-notes.md) | What ports at later XDKs met |
+| [docs/katamari-notes.md](docs/katamari-notes.md), [docs/codegen-crash-fixes.md](docs/codegen-crash-fixes.md) | katamari-nx's notes and crash fixes: the worked example |
+| [renut-nx's docs](https://github.com/ChanseyIsTheBest/renut-nx/tree/master/docs) | The method docs the base was built on: the renderer guide, the enhancements reference, deko3d, PGO and LTO |
 
-[Histórico dos testes](docs/estado.md)
+## Credits
 
-## Compilar a partir do código
+- **ChanseyIsTheBest** — the ports and this base.
+- **[Tom Clay](https://github.com/rexglue/rexglue-sdk)** — the ReXGlue SDK, built on the work of the
+  **[Xenia](https://xenia.jp)** team.
+- **reNut and [masterspike52](https://github.com/masterspike52/reNut)** — reNut's Direct3D-level renderer (reused with its
+  author's permission); reNut's own contributors are credited in [app/README.md](app/README.md).
+- **[StevensND](https://github.com/StevensND/nfsmw-nx)** — nfsmw-nx: the Switch layer of the SDK and much of the method.
+- **[nebadasSwifty](https://github.com/nebadasSwifty/masseffect-nx)** — masseffect-nx.
+- **[hedge-dev](https://github.com/hedge-dev/XenosRecomp)** — XenosRecomp, the Xenos shader translator.
+- **[plume](https://github.com/renderbag/plume)** (from UnleashedRecomp), **[deko3d](https://github.com/devkitPro/deko3d)**
+  and **[uam](https://github.com/devkitPro/uam)** by fincs, with SwitchWakerHD's uam patches.
+- **[devkitPro](https://devkitpro.org) and [switchbrew](https://github.com/switchbrew/libnx)** — devkitA64 and libnx.
+- **[KhronosGroup](https://github.com/KhronosGroup/SPIRV-Cross)** — SPIRV-Cross.
+- The ports whose fixes are here: [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx),
+  [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx), [kameo-nx](https://github.com/ChanseyIsTheBest/kameo-nx),
+  [bangaio-nx](https://github.com/ChanseyIsTheBest/bangaio-nx), [pacman-nx](https://github.com/ChanseyIsTheBest/pacman-nx),
+  [keflings-nx](https://github.com/ChanseyIsTheBest/keflings-nx), [sa2-nx](https://github.com/ChanseyIsTheBest/sa2-nx),
+  [futari-nx](https://github.com/ChanseyIsTheBest/futari-nx),
+  [feedingfrenzy-nx](https://github.com/ChanseyIsTheBest/feedingfrenzy-nx), the Halo 3, Viva Piñata, Ridge Racer 6, Sonic &
+  All-Stars Racing Transformed, Blur and Feeding Frenzy 2 ports, [dishonored-nx](https://github.com/cznn999/dishonored-nx)
+  (cznn999), mk9-nx (Thorhax), ds3-nx (VasilkovND) and LostOdysseyRecomp.
+- The other libraries listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Não é necessário para jogar. Para compilar: Windows com a toolchain da renut_nx_ultimate_base (Python, CMake, Ninja, LLVM,
-devkitPro) e um dump próprio do disco (`default.xex` SHA-256
-`312d31c1f8346fde362f2c61182daa33019f408d57d95ab7bfafc6372cc0c571`, Title ID `43430830`, sem title update). Veja
-[docs/building.md](docs/building.md). O código-fonte do instalador está em [tools/portsetup](tools/portsetup) (GPL-3.0).
+## Legal
 
-## O que há no código
+No affiliation with Microsoft, Nintendo or any game's publisher. This repository contains no game files and no code
+generated from a game. Users must provide their own legally obtained copy, and everything made from it (`app/generated/`,
+the shaders) is made on their own computer. Running homebrew requires custom firmware, which violates Nintendo's ToS and can
+get a console banned — your call.
 
-| Pasta | Conteúdo |
-| --- | --- |
-| `app/` | Camada do app e do jogo: manifesto do codegen, ganchos de Direct3D remapeados para o XDK do Lost Planet 3, ajustes do reNut para o jogo, menu do port e a configuração `lp3.toml`. |
-| `sdk/` | ReXGlue SDK com a camada Horizon (Switch) da base. |
-| `shaders/` | Tradutor de shaders (XenosRecomp) da base. |
-| `tools/` | Codegen e passes sobre o código gerado, build, scripts de teste no Switch, censos de diagnóstico e o instalador (`portsetup/`). |
-| `docs/` | Estado do port, notas do Lost Planet 3 (`lp3-notes.md`), diagnósticos (`diag/`) e a documentação da base. |
-
-## Capturas no Switch
-
-Capturas tiradas no Switch físico com o comando de captura do port. O jogo está em português porque o console está nesse
-idioma.
-
-![Primeira área, com fogo e neve](docs/screenshots/lp3-gameplay-1.jpg)
-![Primeira área, outra vista](docs/screenshots/lp3-gameplay-2.jpg)
-![Destroços em chamas](docs/screenshots/lp3-gameplay-3.jpg)
-![Jim Peyton de perto](docs/screenshots/lp3-gameplay-4.jpg)
-
-## Contribuições
-
-Testes no console, sugestões e pull requests são bem-vindos. Se você testar, conte a versão, a cena e o que aparece na
-tela, e anexe os logs (veja "Relatar um bug" acima) e, se tiver, uma captura `L3 + R3`.
-[Issues](https://github.com/ramonDias07/LP3-nx/issues)
-
-Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositório.
-
-## English overview
-
-**LP3-nx** is an unofficial Nintendo Switch homebrew port of **Lost Planet 3** from Xbox 360, built on
-[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
-the reNut Direct3D-level renderer on deko3d).
-
-**Version 0.4 is out: [download the v0.4 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.4).** New: full
-Chinese (Simplified) as a separate download (`chinese.dat`), gyro aiming, port menu by subject, clock boost on FPS drops and a
-fix for purple stripes/freezes. The installer is still the v0.3 one. If you have v0.3, replace `lp3-nx.nro` and `lp3_padrao.toml`.
-Experimental online multiplayer over Xenia Canary Netplay's server since v0.3. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
-
-**Install:** copy the `switch` folder from `lp3-nx-v0.4.zip` (plus `lp3-nx-chinese-v0.4.zip` for Chinese) to the SD root. On a Windows 10/11 x64 PC (~25 GB free,
-8 GB RAM), run `portsetup.exe` from `lp3-nx-installer-v0.3.zip` with your own Xbox 360 disc dump (no title update). It
-builds the game files and the shader caches in about 3–4 hours; copy its `switch` folder to the SD too, merging folders.
-Start `lp3-nx.nro` (a forwarder is recommended). No Python or building needed.
-
-**Status (handheld, release `lp3.toml`, 30 FPS cap):** gameplay mostly at 30 FPS, dips to ~27 in heavy explosion/light
-scenes; docked not fully tested yet. No overclock needed: when the game gets heavy, the port briefly boosts CPU (1428 MHz) and GPU (614 MHz), then returns to the clock that was in use before (boost values can be changed in the port menu). Saving, loading and checkpoint restart work. No crashes in the
-last test sessions; audio OK. Known issues: some light/lens-flare effects show through walls or pop, heavy fire scenes
-drop FPS, first visits to an area may stutter while shaders compile (an on-screen notice shows it), long loads (~15 s for
-checkpoint reloads).
-
-**Menu:** press `+` and `−` together. RESTORE DEFAULTS reads `lp3_padrao.toml` (recommended settings), FACTORY SETTINGS
-resets everything; both ask for `A` twice. `L3 + R3` = diagnostic capture.
-
-**Bug reports:** set `log_level = "info"` in `lp3.toml`, reproduce the bug, and open an
-[issue](https://github.com/ramonDias07/LP3-nx/issues) with the `switch/lp3-nx/logs` folder, your `lp3.toml` and any
-`crash_reports`/`fatal_reports`. Then set it back to `"off"`. Reports are welcome in English or Portuguese.
-
-The installer source is in [tools/portsetup](tools/portsetup) (GPL-3.0). [Test history](docs/estado.md)
-
-**Original game and legal notice.** *Lost Planet 3* was developed by **Spark Unlimited** and published by **Capcom**.
-Unreal Engine is a trademark of **Epic Games**. This is a non-commercial fan project. It is **not affiliated with or
-endorsed by** Capcom, Spark Unlimited, Epic Games, Microsoft or Nintendo. This repository and its releases contain no
-game code or assets: the game files and shaders are generated on your PC from your own disc. Rights holders with a
-concern can open an issue, and the material will be reviewed or removed promptly.
-
-## Apoio / Support
-
-Se você curte o projeto e quiser apoiar / If you enjoy my work and want to support me:
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/houndbrramon)
-
-## Aviso legal
-
-Este é um projeto de fãs, não oficial e sem fins lucrativos. **Não tem afiliação, patrocínio nem aprovação** da Capcom,
-Spark Unlimited, Epic Games, Microsoft ou Nintendo.
-
-- *Lost Planet* é marca da Capcom. *Unreal Engine* é marca da Epic Games.
-- *Xbox 360* é marca da Microsoft Corporation e *Nintendo Switch* é marca da Nintendo. Os nomes aparecem aqui só para
-  indicar compatibilidade.
-- Este repositório e as releases **não distribuem** o jogo, seus executáveis, arquivos de dados, áudio, vídeo, texturas, shaders,
-  código recompilado nem chaves. Para compilar, é preciso um disco original adquirido legalmente e um dump feito pela
-  própria pessoa. Não peça nem compartilhe ISOs ou NROs que contenham dados do jogo.
-- Titulares de direitos com alguma objeção podem abrir uma [issue](https://github.com/ramonDias07/LP3-nx/issues). O
-  material será revisto ou removido prontamente.
-
-## Licenças
-
-O código deste port segue a GPL-3.0, a mesma da renut_nx_ultimate_base. Os componentes de terceiros mantêm suas licenças
-(veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). A GPL-3.0 vale apenas para o código deste repositório e não
-cobre o jogo original nem os dados extraídos dele. O dump, os executáveis do jogo, a recompilação gerada, os shaders e
-caches derivados, os saves e os NROs gerados ficam no computador de quem compila.
+Source code is provided under the GPL-3.0 License (see [LICENSE](LICENSE)), like the ports it builds on. The SDK keeps its
+BSD-3-Clause license (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

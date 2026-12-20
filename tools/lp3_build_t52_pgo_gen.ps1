@@ -4,7 +4,7 @@
 #   fila.ps1 -Nome "Lost Planet 3: build t52 pgo gen" -Sessao "Port Lost Planet 3" -Limite 600 -RamPorJob 3 -Comando "& '<this file>'"
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$env:BUILD_DIR = "F:\ClaudeAUX\lp3\app-out\switch-pgo-gen"
+$env:BUILD_DIR = "<local-path>"
 $env:CMAKE_EXTRA = "-DBANJO_PGO=generate"
 $env:JOBS = if ($env:FILA_JOBS) { $env:FILA_JOBS } else { "4" }
 Write-Output "build pgo gen: JOBS=$env:JOBS BUILD_DIR=$env:BUILD_DIR"
@@ -16,7 +16,7 @@ Write-Output ("build exit {0} in {1:N1} min" -f $code, ((Get-Date) - $t0).TotalM
 if ($code -ne 0) { exit $code }
 $src = "$env:BUILD_DIR\renut.nro"
 if (-not (Test-Path $src)) { Write-Output "no renut.nro in $env:BUILD_DIR"; exit 1 }
-$dst = "G:\Games\Emuladores\Nintendo\NintendoSwitch\Jogos\ports criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste52_pgo_gen.nro"
+$dst = "<local-path> criados\Lost Planet 3\switch\lp3-nx\lp3-nx_teste52_pgo_gen.nro"
 Copy-Item $src $dst -Force
 Write-Output ("package: {0} {1:N1} MB sha256 {2}" -f $dst, ((Get-Item $dst).Length / 1MB), (Get-FileHash $dst -Algorithm SHA256).Hash)
 exit 0
