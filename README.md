@@ -8,7 +8,7 @@ versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx
 > **Versão 0.5 lançada: [baixar a release v0.5](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.5).** Novo: resolução
 > dinâmica (540p-720p) ligada por padrão no portátil e no dock, boost de GPU que só entra depois que a resolução dinâmica já
 > desceu a 540p, opções de resolução e upscalers como nos outros ports, mira por giroscópio com sensibilidade de 50 a 500% e
-> novo perfil de treino do PGO. O instalador é o da v0.4 (56469 shaders). Quem já tem a v0.4 troca o `lp3-nx.nro` e o
+> novo perfil de treino do PGO. O instalador é novo (v0.4, com 56469 shaders em vez de 33977): não é obrigatório rodar de novo, mas é recomendado, para ter menos travadinhas. Quem já tem a v0.4 troca o `lp3-nx.nro` e o
 > `lp3_padrao.toml`; saves e arquivos do jogo continuam os mesmos. Bugs encontrados e reportados por **memeni and friends**
 > (obrigado!). Multiplayer online experimental pelo servidor do Xenia Canary Netplay desde a v0.3. Testado até aqui:
 > as missões iniciais foram jogadas do começo até a área da caverna do Diaz; as missões seguintes ainda não foram testadas.
@@ -63,7 +63,7 @@ A [release v0.5](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.5) tem o 
 | --- | --- |
 | `lp3-nx-v0.5.zip` | `switch/lp3-nx/lp3-nx.nro`, `lp3.toml` (configuração recomendada, logs desligados), `lp3_padrao.toml` e CHANGES.txt. |
 | `lp3-nx-chinese-v0.5.zip` | `switch/lp3-nx/chinese.dat`: texto e fonte do chinês simplificado. Opcional; depois escolha "Chinese 中文" em LANGUAGE. |
-| `lp3-nx-installer-v0.4.zip` | Instalador para Windows (`portsetup.exe`), da v0.4, com a lista de shaders maior (56469). Não precisa de Python nem de compilar. |
+| `lp3-nx-installer-v0.4.zip` | Instalador para Windows (`portsetup.exe`), novo nesta versão, com a lista de shaders maior (56469 em vez de 33977). Não precisa de Python nem de compilar. |
 
 1. Copie a pasta `switch` do `lp3-nx-v0.5.zip` (e, se quiser chinês, a do `lp3-nx-chinese-v0.5.zip`) para a raiz do cartão SD.
 2. No PC (Windows 10/11 x64, ~25 GB livres, 8 GB de RAM), rode o `portsetup.exe` com o seu próprio dump do disco de Xbox
@@ -140,7 +140,7 @@ the reNut Direct3D-level renderer on deko3d).
 **Version 0.5 is out: [download the v0.5 release](https://github.com/ramonDias07/LP3-nx/releases/tag/v0.5).** New: dynamic
 resolution (540p-720p) on by default in handheld and docked, GPU boost that only turns on after the dynamic resolution has
 stepped down to 540p, resolution options and upscalers as the other ports, gyro aiming with sensitivity 50-500%, and a new
-PGO training profile. The installer is the v0.4 one (56469 shaders). If you have v0.4, replace `lp3-nx.nro` and
+PGO training profile. The installer is new (v0.4, 56469 shaders instead of 33977): running it again is optional, but recommended for fewer stutters. If you have v0.4, replace `lp3-nx.nro` and
 `lp3_padrao.toml`; saves and game files stay the same. Bugs found and reported by **memeni and friends** (thank you!).
 Experimental online multiplayer over Xenia Canary Netplay's server since v0.3. The opening missions were played up to the Diaz cave area; later missions are not tested yet.
 
