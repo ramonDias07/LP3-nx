@@ -83,6 +83,17 @@ os dois pedem `A` duas vezes.
 [issue](https://github.com/ramonDias07/LP3-nx/issues) com a pasta `switch/lp3-nx/logs`, o seu `lp3.toml` e, se houver,
 `crash_reports`/`fatal_reports`. Depois volte `log_level` para `"off"`.
 
+### ⚡ Quer mais desempenho? Use o boost automático
+
+Aperte `+` e `−` juntos para abrir o menu do port. Os boosts só ligam quando o jogo pesa e desligam sozinhos.
+
+| Opção | Padrão | Até |
+| --- | --- | --- |
+| CPU BOOST | 1428 MHz | 1785 MHz |
+| GPU BOOST | 614 MHz | 768 MHz |
+
+Valores maiores gastam mais bateria e esquentam mais o console.
+
 ## Estado do port
 
 | Área | Estado (v0.5) |
@@ -159,6 +170,17 @@ is 90% for 1 s or the game is below ~24 fps. Saving, loading and checkpoint rest
 last test sessions; audio OK. Known issues: some light/lens-flare effects show through walls or pop, heavy fire scenes
 drop FPS, first visits to an area may stutter while shaders compile (an on-screen notice shows it), long loads (~15 s for
 checkpoint reloads).
+
+### ⚡ Want more performance? Use the auto boost
+
+Press `+` and `−` together to open the port menu. The boosts only turn on when the game is heavy, then turn off by themselves.
+
+| Option | Default | Up to |
+| --- | --- | --- |
+| CPU BOOST | 1428 MHz | 1785 MHz |
+| GPU BOOST | 614 MHz | 768 MHz |
+
+Higher values use more battery and make the console warmer.
 
 **Menu:** press `+` and `−` together. RESTORE DEFAULTS reads `lp3_padrao.toml` (recommended settings), FACTORY SETTINGS
 resets everything; both ask for `A` twice.
