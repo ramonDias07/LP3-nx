@@ -77,7 +77,7 @@ resolução dinâmica, SMAA, upscalers (BILINEAR, BICUBIC, CAS e FSR1, com nitid
 de 30/60 FPS, contador de FPS, boost de CPU/GPU, idioma, vibração, mira por giroscópio e aviso de compilação de shaders, separados
 por assunto. **RESTORE
 DEFAULTS** volta para o `lp3_padrao.toml` (a configuração recomendada) e **FACTORY SETTINGS** para os valores de fábrica;
-os dois pedem `A` duas vezes. `L3 + R3` faz uma captura de diagnóstico.
+os dois pedem `A` duas vezes.
 
 **Relatar um bug:** no `lp3.toml`, mude `log_level` para `"info"`, repita o problema e abra uma
 [issue](https://github.com/ramonDias07/LP3-nx/issues) com a pasta `switch/lp3-nx/logs`, o seu `lp3.toml` e, se houver,
@@ -126,7 +126,7 @@ idioma.
 ## Contribuições
 
 Testes no console, sugestões e pull requests são bem-vindos. Se você testar, conte a versão, a cena e o que aparece na
-tela, e anexe os logs (veja "Relatar um bug" acima) e, se tiver, uma captura `L3 + R3`.
+tela, e anexe os logs (veja "Relatar um bug" acima) e, se tiver, uma captura de tela do Switch.
 [Issues](https://github.com/ramonDias07/LP3-nx/issues)
 
 Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositório.
@@ -161,7 +161,7 @@ drop FPS, first visits to an area may stutter while shaders compile (an on-scree
 checkpoint reloads).
 
 **Menu:** press `+` and `−` together. RESTORE DEFAULTS reads `lp3_padrao.toml` (recommended settings), FACTORY SETTINGS
-resets everything; both ask for `A` twice. `L3 + R3` = diagnostic capture.
+resets everything; both ask for `A` twice.
 
 **Bug reports:** set `log_level = "info"` in `lp3.toml`, reproduce the bug, and open an
 [issue](https://github.com/ramonDias07/LP3-nx/issues) with the `switch/lp3-nx/logs` folder, your `lp3.toml` and any
